@@ -81,6 +81,14 @@ class TestFieldHints(AgentTestCase):
 		self.assertIn("Unknown field status_word on ToDo.", error)
 		self.assertIn("status_word is in every result row. It is not a field: filter on docstatus.", error)
 
+	def test_status_word_in_a_total_points_to_docstatus(self):
+		"""A total has no result rows with a status_word, so the hint does not say it has."""
+		error = self.error(ADMIN, "aggregate_documents", {"doctype": "ToDo", "group_by": ["status_word"]})
+
+		self.assertTrue(error.startswith("Unknown field status_word on ToDo. "), error)
+		self.assertIn("status_word is not a field: use docstatus.", error)
+		self.assertNotIn("every result row", error)
+
 	def test_a_field_the_user_cannot_read_is_never_named(self):
 		"""secret_note and the order rows' unit_cost are at permlevel 1."""
 		self.assertIn(
