@@ -17,23 +17,30 @@ from frappe_agents.tests.fixtures import (
 	DRAFT_USER,
 	OPEN_USER,
 	ORDER_DT,
+	ORDER_ITEM_DT,
+	PERMLEVEL_ROLE,
+	READER_ROLE,
 	RESTRICTED_USER,
 	TICKET_DT,
 	VENDOR_DT,
 	AgentTestCase,
+	_make_doctype,
 	call_tool,
 	make_matrix_agent,
 	rule,
 )
 
 ADMIN = "Administrator"
+# A doctype whose child table is above permlevel 0. No shared fixture has one.
+SHEET_DT = "FA Test Hint Sheet"
 
 
 class TestFieldHints(AgentTestCase):
 	def setUp(self) -> None:
 		super().setUp()
 		frappe.cache.delete_keys("masked_fields::")
-		doctypes = ("ToDo", "Contact", TICKET_DT, ORDER_DT, VENDOR_DT)
+		_ensure_sheet()
+		doctypes = ("ToDo", "Contact", TICKET_DT, ORDER_DT, VENDOR_DT, SHEET_DT)
 		self.agent = make_matrix_agent(
 			[rule(doctype, can_read=1) for doctype in doctypes], autonomy="Suggest"
 		)
@@ -49,8 +56,10 @@ class TestFieldHints(AgentTestCase):
 	def test_a_near_name_is_suggested(self):
 		error = self.search_error(ADMIN, "ToDo", filters={"descripton": "x"})
 
-		self.assertIn("Unknown filter field descripton on ToDo.", error)
-		self.assertIn("Did you mean description", error)
+		# The tool's own text stays first. The hint follows it.
+		self.assertTrue(
+			error.startswith("Unknown filter field descripton on ToDo. Did you mean description"), error
+		)
 
 	def test_a_label_names_its_field(self):
 		error = self.search_error(ADMIN, "Contact", fields=["email_address"])
@@ -80,12 +89,30 @@ class TestFieldHints(AgentTestCase):
 		self.assertNotIn(
 			"secret_note", self.search_error(RESTRICTED_USER, TICKET_DT, filters={"secret_not": 1})
 		)
+		other_callers = (
+			("search_documents", {"fields": ["secret_not"]}),
+			("search_documents", {"order_by": "secret_not"}),
+			("aggregate_documents", {"group_by": ["secret_not"]}),
+		)
+		for tool, args in other_callers:
+			with self.subTest(tool=tool, args=args):
+				args = {"doctype": TICKET_DT, **args}
+				self.assertIn("Did you mean secret_note", self.error(OPEN_USER, tool, args))
+				self.assertNotIn("secret_note", self.error(RESTRICTED_USER, tool, args))
 
 		child = {"filters": {"items.unit_cost": 1}}
 		self.assertIn("Its rows have unit_cost.", self.search_error(OPEN_USER, ORDER_DT, **child))
 		error = self.search_error(RESTRICTED_USER, ORDER_DT, **child)
 		self.assertIn("items is a child table", error)
 		self.assertNotIn("Its rows have", error)
+
+	def test_a_child_table_the_user_cannot_read_is_never_named(self):
+		"""The sheet's lines table is at permlevel 1."""
+		child = {"filters": {"lines.item": 1}}
+		self.assertIn(
+			f"lines is a child table ({ORDER_ITEM_DT}).", self.search_error(OPEN_USER, SHEET_DT, **child)
+		)
+		self.assertNotIn("lines", hint(self.search_error(RESTRICTED_USER, SHEET_DT, **child)))
 
 	def test_a_masked_field_is_never_named(self):
 		"""iban is an Agent Sensitive Field row on the order and its rows, and masked on the vendor."""
@@ -118,3 +145,26 @@ class TestFieldHints(AgentTestCase):
 def hint(error: str) -> str:
 	"""The text after the tool's own first sentence."""
 	return error.split(". ", 1)[1] if ". " in error else ""
+
+
+def _ensure_sheet() -> None:
+	_make_doctype(
+		SHEET_DT,
+		"sheet_title",
+		fields=[
+			{"fieldname": "sheet_title", "fieldtype": "Data", "label": "Title", "reqd": 1, "unique": 1},
+			{
+				"fieldname": "lines",
+				"fieldtype": "Table",
+				"label": "Lines",
+				"options": ORDER_ITEM_DT,
+				"permlevel": 1,
+			},
+		],
+		permissions=[
+			{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
+			{"role": READER_ROLE, "read": 1, "write": 0, "create": 0, "delete": 0},
+			{"role": PERMLEVEL_ROLE, "read": 1, "write": 0, "create": 0, "delete": 0},
+			{"role": PERMLEVEL_ROLE, "read": 1, "permlevel": 1, "write": 0, "create": 0, "delete": 0},
+		],
+	)
