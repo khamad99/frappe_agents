@@ -22,13 +22,10 @@ MAX_SUGGESTIONS = 3
 CUTOFF = 0.6
 
 
-def field_hint(
-	meta: Any, fieldname: str, allowed_levels: list, standard: Any = (), status_word_in_rows: bool = True
-) -> str:
+def field_hint(meta: Any, fieldname: str, allowed_levels: list, standard: Any = ()) -> str:
 	"""One sentence to append to an "unknown field" error, or "" when nothing is near.
 
 	`standard` are the names the calling tool takes besides the doctype's own fields.
-	`status_word_in_rows` is False for a tool whose result has no status_word, such as a total.
 	"""
 	head, _, tail = fieldname.partition(".")
 	if tail:
@@ -36,9 +33,7 @@ def field_hint(
 		if table:
 			return _child_table_hint(meta, table, tail, allowed_levels)
 	if fieldname == STATUS_WORD:
-		if status_word_in_rows:
-			return f"{STATUS_WORD} is in every result row. It is not a field: filter on docstatus."
-		return f"{STATUS_WORD} is not a field: use docstatus."
+		return f"{STATUS_WORD} is not a field. Use docstatus: 0 draft, 1 submitted, 2 cancelled."
 
 	fields = _readable(meta, allowed_levels)
 	by_label = [df for df in fields.values() if df.label and frappe.scrub(df.label) == fieldname]
@@ -51,16 +46,9 @@ def field_hint(
 	return ""
 
 
-def with_hint(
-	text: str,
-	meta: Any,
-	fieldname: str,
-	allowed_levels: list,
-	standard: Any = (),
-	status_word_in_rows: bool = True,
-) -> str:
+def with_hint(text: str, meta: Any, fieldname: str, allowed_levels: list, standard: Any = ()) -> str:
 	"""The tool's own text first, then the hint when there is one."""
-	hint = field_hint(meta, fieldname, allowed_levels, standard, status_word_in_rows)
+	hint = field_hint(meta, fieldname, allowed_levels, standard)
 	return f"{text} {hint}" if hint else text
 
 

@@ -4,7 +4,7 @@
 """A hint after an unknown field name.
 
 A model that guesses a fieldname gets "Unknown field" and often guesses again,
-or gives up. The read tools now add the nearest real fieldnames, or say why a
+or gives up. The read tools add the nearest real fieldnames, or say why a
 child-table field cannot be used, after the same text. The hint is built from
 the fields the running user may read: a field above their permlevel, masked
 for them, or marked sensitive in Agent Settings is never named, because a name
@@ -33,6 +33,7 @@ from frappe_agents.tests.fixtures import (
 ADMIN = "Administrator"
 # A doctype whose child table is above permlevel 0. No shared fixture has one.
 SHEET_DT = "FA Test Hint Sheet"
+STATUS_WORD_HINT = "status_word is not a field. Use docstatus: 0 draft, 1 submitted, 2 cancelled."
 
 
 class TestFieldHints(AgentTestCase):
@@ -78,16 +79,22 @@ class TestFieldHints(AgentTestCase):
 	def test_status_word_points_to_docstatus(self):
 		error = self.search_error(ADMIN, "ToDo", fields=["name", "status_word"])
 
-		self.assertIn("Unknown field status_word on ToDo.", error)
-		self.assertIn("status_word is in every result row. It is not a field: filter on docstatus.", error)
+		self.assertEqual(error, f"Unknown field status_word on ToDo. {STATUS_WORD_HINT}")
 
-	def test_status_word_in_a_total_points_to_docstatus(self):
-		"""A total has no result rows with a status_word, so the hint does not say it has."""
-		error = self.error(ADMIN, "aggregate_documents", {"doctype": "ToDo", "group_by": ["status_word"]})
-
-		self.assertTrue(error.startswith("Unknown field status_word on ToDo. "), error)
-		self.assertIn("status_word is not a field: use docstatus.", error)
-		self.assertNotIn("every result row", error)
+	def test_status_word_gets_one_text_on_every_path(self):
+		"""A total has no result rows, and an order_by does not filter, so one text fits every path."""
+		paths = (
+			("search_documents", {"filters": {"status_word": "DRAFT"}}),
+			("search_documents", {"order_by": "status_word"}),
+			("aggregate_documents", {"filters": {"status_word": "DRAFT"}}),
+			("aggregate_documents", {"group_by": ["status_word"]}),
+			("aggregate_documents", {"metrics": [{"fn": "max", "field": "status_word"}]}),
+		)
+		for tool, args in paths:
+			with self.subTest(tool=tool, args=args):
+				error = self.error(ADMIN, tool, {"doctype": "ToDo", **args})
+				self.assertTrue(error.endswith(f"status_word on ToDo. {STATUS_WORD_HINT}"), error)
+				self.assertNotIn("every result row", error)
 
 	def test_a_field_the_user_cannot_read_is_never_named(self):
 		"""secret_note and the order rows' unit_cost are at permlevel 1."""

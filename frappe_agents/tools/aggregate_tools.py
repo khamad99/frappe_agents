@@ -172,7 +172,6 @@ class _FieldCheck:
 					fieldname,
 					self.allowed_levels,
 					STANDARD_TYPES,
-					status_word_in_rows=False,
 				)
 			)
 		if cint(df.permlevel) not in self.allowed_levels:
