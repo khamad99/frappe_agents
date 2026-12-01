@@ -36,6 +36,7 @@ from frappe_agents.context.slices import (
 )
 from frappe_agents.tools.base import CAPABILITY_READ, ToolDenied, row_cap
 from frappe_agents.tools.charts import CHART_TYPES, MAX_TITLE, build_chart, resolve_chart
+from frappe_agents.tools.field_hints import with_hint
 from frappe_agents.tools.read_tools import (
 	DEFAULT_LIMIT,
 	_as_bool,
@@ -164,7 +165,15 @@ class _FieldCheck:
 
 		df = self.meta.get_field(fieldname)
 		if not df or df.fieldtype in no_value_fields:
-			raise ValueError(f"Unknown field {fieldname} on {self.meta.name}.")
+			raise ValueError(
+				with_hint(
+					f"Unknown field {fieldname} on {self.meta.name}.",
+					self.meta,
+					fieldname,
+					self.allowed_levels,
+					STANDARD_TYPES,
+				)
+			)
 		if cint(df.permlevel) not in self.allowed_levels:
 			raise ToolDenied(f"You are not allowed to {use} {self.meta.name} on {fieldname}.")
 		self.require_unmasked(fieldname, use)

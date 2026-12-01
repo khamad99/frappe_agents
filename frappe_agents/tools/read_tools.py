@@ -43,6 +43,7 @@ from frappe_agents.tools.base import (
 	require_grant,
 	row_cap,
 )
+from frappe_agents.tools.field_hints import with_hint
 
 MAX_LIMIT = 50
 DEFAULT_LIMIT = 20
@@ -321,7 +322,15 @@ def _resolve_fields(
 			continue
 		df = meta.get_field(fieldname)
 		if not df:
-			raise ValueError(f"Unknown field {fieldname} on {meta.name}.")
+			raise ValueError(
+				with_hint(
+					f"Unknown field {fieldname} on {meta.name}.",
+					meta,
+					fieldname,
+					allowed_levels,
+					STANDARD_FIELDS,
+				)
+			)
 		if df.fieldtype in no_value_fields:
 			continue
 		if cint(df.permlevel) not in allowed_levels:
@@ -360,7 +369,15 @@ def _resolve_filters(meta: Any, filters: Any, allowed_levels: list) -> dict:
 			continue
 		df = meta.get_field(fieldname)
 		if not df:
-			raise ValueError(f"Unknown filter field {fieldname} on {meta.name}.")
+			raise ValueError(
+				with_hint(
+					f"Unknown filter field {fieldname} on {meta.name}.",
+					meta,
+					fieldname,
+					allowed_levels,
+					STANDARD_FIELDS,
+				)
+			)
 		if cint(df.permlevel) not in allowed_levels:
 			raise ToolDenied(f"You are not allowed to filter {meta.name} on {fieldname}.")
 	return filters
@@ -395,7 +412,15 @@ def _resolve_order_by(meta: Any, order_by: Any, allowed_levels: list) -> str:
 	if fieldname not in STANDARD_FIELDS:
 		df = meta.get_field(fieldname)
 		if not df or df.fieldtype in no_value_fields:
-			raise ValueError(f"Cannot order by {fieldname} on {meta.name}.")
+			raise ValueError(
+				with_hint(
+					f"Cannot order by {fieldname} on {meta.name}.",
+					meta,
+					fieldname,
+					allowed_levels,
+					STANDARD_FIELDS,
+				)
+			)
 		if cint(df.permlevel) not in allowed_levels:
 			raise ToolDenied(f"You are not allowed to order {meta.name} by {fieldname}.")
 
