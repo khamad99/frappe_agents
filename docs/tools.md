@@ -57,8 +57,8 @@ and the fields and links slices also give each document's `workflow_state`.
 An unknown field name in `search_documents` or `aggregate_documents` gets a
 hint after the error: the nearest fields the running user may read, or why a
 child-table field cannot be used. The hint never names a field above the user's
-permlevel, a field masked for them, or a field in **Sensitive Fields** of Agent
-Settings.
+permlevel, a field masked for them, or a field in
+**Agent Settings → Sensitive Fields**.
 
 `get_document_context` before `get_document_slice` is the deliberate shape: the
 model is told what exists as counts, then asks for one slice, instead of being
