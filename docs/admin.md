@@ -33,7 +33,7 @@ Publishing on save is what crosses that gap. See
 | **Default Daily Token Budget** | empty | Fallback budget for an agent that sets none |
 | **Action Expiry Days** | 7 | How long a proposal waits for a decision |
 | **Suppress On Import** | on | Skip agent triggers during data import and migration |
-| **Sensitive Fields** | empty | Fields extraction may never write on its own, and that the read tools never show, filter, order or group on, for any user |
+| **Sensitive Fields** | empty | Fields extraction may never write on its own, and that search, totals and document reads hold back for every user |
 | **Max Extraction Pages** | 20 | Longer PDFs are refused |
 | **Max Extraction File MB** | 10 | Larger files are refused |
 | **PDF Parser Engine** | native | How a PDF reaches the model |
