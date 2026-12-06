@@ -29,6 +29,7 @@ from frappe_agents.tests.fixtures import (
 	ORDER_ITEM_DT,
 	ORDER_LIVE,
 	AgentTestCase,
+	_make_child_doctype,
 	_make_doctype,
 	_make_user,
 	as_user,
@@ -39,6 +40,8 @@ from frappe_agents.tests.fixtures import (
 
 PAYEE_DT = "FA Test Payee"
 ACCOUNT_DT = "FA Test Payee Account"
+BATCH_DT = "FA Test Payee Batch"
+SPLIT_DT = "FA Test Payee Split"
 READER_ROLE = "FA Test Payee Reader"
 UNMASKER_ROLE = "FA Test Payee Unmasker"
 PAYEE_READER = "fa-payee-reader@example.com"
@@ -51,6 +54,7 @@ EMAIL = "probe@example.com"
 SENSITIVE = ("phone", "balance")
 ACCOUNT = "FA Account Probe"
 HOLDER = "FA Holder Probe"
+BATCH = "FA Batch Probe"
 
 
 class SensitiveFieldsTestCase(AgentTestCase):
@@ -59,6 +63,7 @@ class SensitiveFieldsTestCase(AgentTestCase):
 		# Both doctypes first: creating one commits whatever this test wrote before it.
 		_ensure_payee_doctype()
 		_ensure_account_doctype()
+		_ensure_batch_doctypes()
 		_mark_sensitive(self)
 		frappe.get_doc(
 			{
@@ -275,6 +280,20 @@ class TestLinks(SensitiveFieldsTestCase):
 		self.assertNotIn(ACCOUNT, self.links(PAYEE_DT, PAYEE, "down"))
 		self.assertNotIn(ACCOUNT_DT, self.link_counts(PAYEE_DT, PAYEE))
 
+	def test_a_sensitive_link_field_on_a_child_row_names_no_parent(self):
+		"""The row names the child doctype. The parent has no such field."""
+		frappe.get_doc({"doctype": BATCH_DT, "batch_label": BATCH, "splits": [{"payee": PAYEE}]}).insert(
+			ignore_permissions=True
+		)
+		self.agent = make_matrix_agent(
+			[rule(PAYEE_DT, can_read=1), rule(BATCH_DT, can_read=1)], autonomy="Suggest"
+		)
+		self.assertIn(BATCH, self.links(PAYEE_DT, PAYEE, "down"))
+
+		_add_sensitive([(SPLIT_DT, "payee")])
+
+		self.assertNotIn(BATCH, self.links(PAYEE_DT, PAYEE, "down"))
+
 	def test_a_sensitive_title_of_a_linked_document_is_left_out(self):
 		frappe.db.set_value("DocType", ACCOUNT_DT, "title_field", "holder_name")
 		frappe.clear_cache(doctype=ACCOUNT_DT)
@@ -354,6 +373,27 @@ def _ensure_account_doctype() -> None:
 			{"fieldname": "account_label", "fieldtype": "Data", "label": "Account", "reqd": 1, "unique": 1},
 			{"fieldname": "holder_name", "fieldtype": "Data", "label": "Holder Name"},
 			{"fieldname": "payee", "fieldtype": "Link", "label": "Payee", "options": PAYEE_DT},
+		],
+		permissions=[
+			{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
+			{"role": READER_ROLE, "read": 1, "report": 1},
+			{"role": UNMASKER_ROLE, "read": 1, "report": 1, "mask": 1},
+		],
+	)
+
+
+def _ensure_batch_doctypes() -> None:
+	"""A batch whose child rows link to payees."""
+	_make_child_doctype(
+		SPLIT_DT,
+		fields=[{"fieldname": "payee", "fieldtype": "Link", "label": "Payee", "options": PAYEE_DT}],
+	)
+	_make_doctype(
+		BATCH_DT,
+		"batch_label",
+		fields=[
+			{"fieldname": "batch_label", "fieldtype": "Data", "label": "Batch", "reqd": 1, "unique": 1},
+			{"fieldname": "splits", "fieldtype": "Table", "label": "Splits", "options": SPLIT_DT},
 		],
 		permissions=[
 			{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
