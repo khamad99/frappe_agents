@@ -256,12 +256,24 @@ class TestLinks(SensitiveFieldsTestCase):
 		self.assertTrue(payload["ok"], payload["error"])
 		return frappe.as_json(payload["result"])
 
+	def link_counts(self, doctype: str, name: str) -> dict:
+		payload, _ = call_tool(
+			PAYEE_READER, "get_document_context", {"doctype": doctype, "name": name}, self.agent.name
+		)
+		self.assertTrue(payload["ok"], payload["error"])
+		return payload["result"]["slices"]["links"]
+
 	def test_a_sensitive_link_field_names_no_linked_document(self):
+		"""In either direction: from the account, and from the payee it points at."""
 		self.assertIn(PAYEE, self.links(ACCOUNT_DT, ACCOUNT, "up"))
+		self.assertIn(ACCOUNT, self.links(PAYEE_DT, PAYEE, "down"))
+		self.assertIn(ACCOUNT_DT, self.link_counts(PAYEE_DT, PAYEE))
 
 		_add_sensitive([(ACCOUNT_DT, "payee")])
 
 		self.assertNotIn(PAYEE, self.links(ACCOUNT_DT, ACCOUNT, "up"))
+		self.assertNotIn(ACCOUNT, self.links(PAYEE_DT, PAYEE, "down"))
+		self.assertNotIn(ACCOUNT_DT, self.link_counts(PAYEE_DT, PAYEE))
 
 	def test_a_sensitive_title_of_a_linked_document_is_left_out(self):
 		frappe.db.set_value("DocType", ACCOUNT_DT, "title_field", "holder_name")

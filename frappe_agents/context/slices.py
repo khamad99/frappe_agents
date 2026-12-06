@@ -750,10 +750,20 @@ def link_targets(doctype: str) -> list[tuple[str, dict]]:
 	for linked_doctype, info in sorted(linkinfo.items()):
 		if not isinstance(info, dict) or info.get("get_parent"):
 			continue
-		if not info.get("fieldname"):
+		fieldnames = _shown_link_fieldnames(linked_doctype, info)
+		if not fieldnames:
 			continue
-		targets.append((linked_doctype, info))
+		targets.append((linked_doctype, {**info, "fieldname": fieldnames}))
 	return targets
+
+
+def _shown_link_fieldnames(linked_doctype: str, info: dict) -> list[str]:
+	"""A held-back Link field still names this document through the rows that point at it."""
+	fieldnames = info.get("fieldname") or []
+	if isinstance(fieldnames, str):
+		fieldnames = [fieldnames]
+	withheld = withheld_fieldnames(frappe.get_meta(info.get("child_doctype") or linked_doctype))
+	return [fieldname for fieldname in fieldnames if fieldname not in withheld]
 
 
 def link_filters(doctype: str, name: str, info: dict) -> tuple[list, list]:
