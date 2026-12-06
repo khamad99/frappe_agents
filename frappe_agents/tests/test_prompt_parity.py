@@ -87,6 +87,20 @@ FOCAL = (
 # makes it immune to that; nothing about it can be recovered from the transcript.
 ATTACHMENTS = "## Files attached to this conversation"
 
+# CHANGED ON PURPOSE, 2026-12-06: the system prompt names the user the run acts
+# for, by full name, right after the agent's instructions. A tool result names
+# other people too (who made a draft, who a document waits on), and a model that
+# was never told whose chat it is called the user by one of those names. Only the
+# full name: no user id and no email. Every expected prompt below gains the line.
+RESTRICTED_LINE = (
+	'You act for FA Restricted. Speak to this person as "you". '
+	"Any other name in a tool result is another person."
+)
+DRAFTER_LINE = (
+	'You act for FA Drafter. Speak to this person as "you". '
+	"Any other name in a tool result is another person."
+)
+
 SUGGEST_INSTRUCTIONS = "Answer questions about tickets."
 DRAFT_INSTRUCTIONS = "Draft orders and propose anything that needs a human."
 
@@ -106,7 +120,7 @@ class TestPromptParity(AgentTestCase):
 	def test_a_suggest_agent_gets_its_instructions_and_the_tool_rules(self):
 		run = make_run(effective_user=RESTRICTED_USER, agent=AGENT)
 
-		self.assertEqual(self.prompt(run), f"{SUGGEST_INSTRUCTIONS}\n\n{TOOL_RULES}")
+		self.assertEqual(self.prompt(run), f"{SUGGEST_INSTRUCTIONS}\n\n{RESTRICTED_LINE}\n\n{TOOL_RULES}")
 
 	def test_a_draft_agent_gets_the_draft_rules_last(self):
 		"""Order matters: the rules that narrow authority come after the rules."""
@@ -114,8 +128,21 @@ class TestPromptParity(AgentTestCase):
 
 		self.assertEqual(
 			self.prompt(run),
-			f"{DRAFT_INSTRUCTIONS}\n\n{TOOL_RULES}\n\n{DRAFT_RULES}",
+			f"{DRAFT_INSTRUCTIONS}\n\n{DRAFTER_LINE}\n\n{TOOL_RULES}\n\n{DRAFT_RULES}",
 		)
+
+	def test_the_prompt_names_the_user_it_acts_for(self):
+		"""Right after the instructions, by full name only: no user id, no email."""
+		for user, line, agent, instructions in (
+			(RESTRICTED_USER, RESTRICTED_LINE, AGENT, SUGGEST_INSTRUCTIONS),
+			(DRAFT_USER, DRAFTER_LINE, DRAFT_AGENT, DRAFT_INSTRUCTIONS),
+		):
+			with self.subTest(user=user):
+				prompt = self.prompt(make_run(effective_user=user, agent=agent))
+
+				self.assertTrue(prompt.startswith(f"{instructions}\n\n{line}\n\n"), prompt)
+				self.assertNotIn(user, prompt)
+				self.assertNotIn(user.split("@")[0], prompt)
 
 	def test_a_focal_document_sits_between_the_instructions_and_the_rules(self):
 		run = make_run(
@@ -125,7 +152,9 @@ class TestPromptParity(AgentTestCase):
 			context_name=TICKET_ALPHA,
 		)
 
-		self.assertEqual(self.prompt(run), f"{SUGGEST_INSTRUCTIONS}\n\n{FOCAL}\n\n{TOOL_RULES}")
+		self.assertEqual(
+			self.prompt(run), f"{SUGGEST_INSTRUCTIONS}\n\n{RESTRICTED_LINE}\n\n{FOCAL}\n\n{TOOL_RULES}"
+		)
 
 	def test_a_conversation_with_no_files_reads_the_prompt_it_always_did(self):
 		"""The break in parity is narrow, and this is the line it stops at."""
@@ -135,7 +164,7 @@ class TestPromptParity(AgentTestCase):
 		prompt = self.prompt(run)
 
 		self.assertNotIn(ATTACHMENTS, prompt)
-		self.assertEqual(prompt, f"{SUGGEST_INSTRUCTIONS}\n\n{TOOL_RULES}")
+		self.assertEqual(prompt, f"{SUGGEST_INSTRUCTIONS}\n\n{RESTRICTED_LINE}\n\n{TOOL_RULES}")
 
 	def test_the_files_sit_between_the_document_and_the_rules(self):
 		"""Order matters here too: context first, then the rules that bind it."""
@@ -163,7 +192,7 @@ class TestPromptParity(AgentTestCase):
 		self.assertEqual(
 			self.sent(run),
 			[
-				{"role": "system", "content": f"{SUGGEST_INSTRUCTIONS}\n\n{TOOL_RULES}"},
+				{"role": "system", "content": f"{SUGGEST_INSTRUCTIONS}\n\n{RESTRICTED_LINE}\n\n{TOOL_RULES}"},
 				{"role": "user", "content": "How many are open?"},
 			],
 		)
@@ -230,7 +259,7 @@ class TestPromptParity(AgentTestCase):
 		self.assertEqual(
 			first,
 			[
-				{"role": "system", "content": f"{SUGGEST_INSTRUCTIONS}\n\n{TOOL_RULES}"},
+				{"role": "system", "content": f"{SUGGEST_INSTRUCTIONS}\n\n{RESTRICTED_LINE}\n\n{TOOL_RULES}"},
 				{"role": "user", "content": "How many are open?"},
 			],
 		)
@@ -279,4 +308,6 @@ class TestPromptParity(AgentTestCase):
 		)
 
 		self.assertEqual(provider.calls[0]["system"], provider.calls[1]["system"])
-		self.assertEqual(provider.calls[0]["system"], f"{SUGGEST_INSTRUCTIONS}\n\n{TOOL_RULES}")
+		self.assertEqual(
+			provider.calls[0]["system"], f"{SUGGEST_INSTRUCTIONS}\n\n{RESTRICTED_LINE}\n\n{TOOL_RULES}"
+		)
