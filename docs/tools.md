@@ -60,7 +60,9 @@ sensitive field is `<restricted>` for every user, also one who reads it in the
 Desk. `search_documents` refuses such a field in a filter or an order.
 `aggregate_documents` refuses it in a total, a group or a filter.
 `get_document_context` and the slices show `<restricted>` for a sensitive field
-and `<masked>` for a masked one. A user who holds the **Mask** right at the
+and `<masked>` for a masked one. The links slice does not follow a held-back
+Link field, and it leaves out a linked document's title when the title field is
+held back. A user who holds the **Mask** right at the
 field's permlevel gets the masked field's value, as in the Desk.
 
 An unknown field name in `search_documents` or `aggregate_documents` gets a

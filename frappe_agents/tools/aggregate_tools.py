@@ -99,7 +99,7 @@ def aggregate_documents(payload: dict) -> dict:
 	groups = _resolve_groups(payload.get("group_by"), fields)
 	# Before the shared filter check, so a held-back field gets this tool's own refusal.
 	for fieldname in _filter_names(payload.get("filters")):
-		fields.require_unmasked(fieldname, "filter")
+		fields.require_shown(fieldname, "filter")
 	filters = _resolve_filters(meta, payload.get("filters"), fields.allowed_levels)
 	limit = _resolve_limit(payload.get("limit"), row_cap(doctype, MAX_GROUPS))
 	include_cancelled = _as_bool(payload.get("include_cancelled"))
@@ -154,7 +154,7 @@ class _FieldCheck:
 	def __init__(self, meta: Any):
 		self.meta = meta
 		self.allowed_levels = meta.get_permlevel_access("read")
-		self.masked = withheld_fieldnames(meta)
+		self.withheld = withheld_fieldnames(meta)
 
 	def fieldtype(self, fieldname: Any, use: str) -> str:
 		"""The field's type, after the same permission checks a filter gets."""
@@ -177,18 +177,18 @@ class _FieldCheck:
 			)
 		if cint(df.permlevel) not in self.allowed_levels:
 			raise ToolDenied(f"You are not allowed to {use} {self.meta.name} on {fieldname}.")
-		self.require_unmasked(fieldname, use)
+		self.require_shown(fieldname, use)
 		return df.fieldtype
 
-	def require_unmasked(self, fieldname: str, use: str) -> None:
-		if fieldname in self.masked:
+	def require_shown(self, fieldname: str, use: str) -> None:
+		if fieldname in self.withheld:
 			raise ToolDenied(
 				f"{fieldname} on {self.meta.name} is masked or sensitive, so you cannot {use} on it."
 			)
 
 	def readable(self, fieldname: str) -> bool:
 		df = self.meta.get_field(fieldname)
-		return bool(df) and cint(df.permlevel) in self.allowed_levels and fieldname not in self.masked
+		return bool(df) and cint(df.permlevel) in self.allowed_levels and fieldname not in self.withheld
 
 
 def _filter_names(filters: Any) -> list:

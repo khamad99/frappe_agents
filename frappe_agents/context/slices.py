@@ -491,6 +491,8 @@ def _links_up(doctype: str, name: str, limit: int) -> dict:
 	meta = frappe.get_meta(doctype)
 	doc = frappe.get_doc(doctype, name)
 	allowed = meta.get_permlevel_access("read")
+	# A held-back Link field's value is the linked document's name.
+	withheld = withheld_fieldnames(meta)
 
 	groups: dict[str, dict] = {}
 	not_visible = 0
@@ -500,7 +502,7 @@ def _links_up(doctype: str, name: str, limit: int) -> dict:
 	for df in meta.fields:
 		if df.fieldtype not in ("Link", "Dynamic Link"):
 			continue
-		if cint(df.permlevel) not in allowed:
+		if cint(df.permlevel) not in allowed or df.fieldname in withheld:
 			continue
 		value = doc.get(df.fieldname)
 		if not value:
@@ -724,6 +726,8 @@ def _state_docfield(doctype: str) -> Any:
 
 def _readable_docfield(meta: Any, df: Any) -> Any:
 	if not df or cint(df.permlevel) not in meta.get_permlevel_access("read"):
+		return None
+	if df.fieldname in withheld_fieldnames(meta):
 		return None
 	return df
 

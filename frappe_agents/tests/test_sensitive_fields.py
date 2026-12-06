@@ -24,6 +24,10 @@ import frappe
 
 from frappe_agents.context.slices import MASKED, RESTRICTED, get_slice
 from frappe_agents.tests.fixtures import (
+	OPEN_USER,
+	ORDER_DT,
+	ORDER_ITEM_DT,
+	ORDER_LIVE,
 	AgentTestCase,
 	_make_doctype,
 	_make_user,
@@ -34,6 +38,7 @@ from frappe_agents.tests.fixtures import (
 )
 
 PAYEE_DT = "FA Test Payee"
+ACCOUNT_DT = "FA Test Payee Account"
 READER_ROLE = "FA Test Payee Reader"
 UNMASKER_ROLE = "FA Test Payee Unmasker"
 PAYEE_READER = "fa-payee-reader@example.com"
@@ -44,12 +49,16 @@ PHONE = "+971500001234"
 MOBILE = "+971509999999"
 EMAIL = "probe@example.com"
 SENSITIVE = ("phone", "balance")
+ACCOUNT = "FA Account Probe"
+HOLDER = "FA Holder Probe"
 
 
 class SensitiveFieldsTestCase(AgentTestCase):
 	def setUp(self) -> None:
 		super().setUp()
+		# Both doctypes first: creating one commits whatever this test wrote before it.
 		_ensure_payee_doctype()
+		_ensure_account_doctype()
 		_mark_sensitive(self)
 		frappe.get_doc(
 			{
@@ -103,6 +112,10 @@ class TestSearch(SensitiveFieldsTestCase):
 		self.assertEqual(result["rows"][0]["mobile_no"], MOBILE)
 		self.assertEqual(result["restricted_fields"], [])
 
+		payload = self.call(PAYEE_UNMASKER, "get_document_slice", {"name": PAYEE, "slice": "fields"})
+		self.assertTrue(payload["ok"], payload["error"])
+		self.assertEqual(payload["result"]["fields"]["mobile_no"], MOBILE)
+
 	def test_a_sensitive_field_is_restricted_for_a_user_who_reads_it(self):
 		"""Sensitive Fields hold for every user, also one who reads the field in the Desk."""
 		result = self.search(PAYEE_UNMASKER, fields=["name", "phone"])
@@ -113,8 +126,14 @@ class TestSearch(SensitiveFieldsTestCase):
 		self.assertEqual(payload["result"]["fields"]["phone"], RESTRICTED)
 
 	def test_search_refuses_a_filter_on_a_masked_or_sensitive_field(self):
-		for fieldname, value in (("phone", PHONE), ("mobile_no", MOBILE)):
-			with self.subTest(fieldname=fieldname):
+		like = ["like", "+97150%"]
+		for fieldname, value in (
+			("phone", PHONE),
+			("phone", like),
+			("mobile_no", MOBILE),
+			("mobile_no", like),
+		):
+			with self.subTest(fieldname=fieldname, value=value):
 				error = self.refused(PAYEE_READER, "search_documents", {"filters": {fieldname: value}})
 
 				self.assertEqual(error, f"You are not allowed to filter {PAYEE_DT} on {fieldname}.")
@@ -202,18 +221,79 @@ class TestSlices(SensitiveFieldsTestCase):
 		self.assertEqual(changes, [{"field": "phone", "from": RESTRICTED, "to": RESTRICTED}])
 
 
+class TestChildRows(SensitiveFieldsTestCase):
+	def test_a_child_field_is_hidden_by_its_child_doctypes_row(self):
+		"""The row names the child doctype. The parent has no such row for this field."""
+		_add_sensitive([(ORDER_ITEM_DT, "item")])
+
+		with as_user(OPEN_USER):
+			rows = get_slice(ORDER_DT, ORDER_LIVE, "child_table", table="items")
+
+		self.assertEqual(rows["rows"][0]["item"], RESTRICTED)
+		self.assertIn("item", rows["restricted_fields"])
+		self.assertNotIn("FA Widget", frappe.as_json(rows))
+
+
+class TestLinks(SensitiveFieldsTestCase):
+	"""The links slice names linked documents. A held-back field never names one."""
+
+	def setUp(self) -> None:
+		super().setUp()
+		frappe.get_doc(
+			{"doctype": ACCOUNT_DT, "account_label": ACCOUNT, "holder_name": HOLDER, "payee": PAYEE}
+		).insert(ignore_permissions=True)
+		self.agent = make_matrix_agent(
+			[rule(PAYEE_DT, can_read=1), rule(ACCOUNT_DT, can_read=1)], autonomy="Suggest"
+		)
+
+	def links(self, doctype: str, name: str, direction: str) -> str:
+		payload, _ = call_tool(
+			PAYEE_READER,
+			"get_document_slice",
+			{"doctype": doctype, "name": name, "slice": "links", "direction": direction},
+			self.agent.name,
+		)
+		self.assertTrue(payload["ok"], payload["error"])
+		return frappe.as_json(payload["result"])
+
+	def test_a_sensitive_link_field_names_no_linked_document(self):
+		self.assertIn(PAYEE, self.links(ACCOUNT_DT, ACCOUNT, "up"))
+
+		_add_sensitive([(ACCOUNT_DT, "payee")])
+
+		self.assertNotIn(PAYEE, self.links(ACCOUNT_DT, ACCOUNT, "up"))
+
+	def test_a_sensitive_title_of_a_linked_document_is_left_out(self):
+		frappe.db.set_value("DocType", ACCOUNT_DT, "title_field", "holder_name")
+		frappe.clear_cache(doctype=ACCOUNT_DT)
+		self.addCleanup(frappe.clear_cache, doctype=ACCOUNT_DT)
+		self.addCleanup(frappe.db.rollback)
+		self.assertIn(HOLDER, self.links(PAYEE_DT, PAYEE, "down"))
+
+		_add_sensitive([(ACCOUNT_DT, "holder_name")])
+
+		linked = self.links(PAYEE_DT, PAYEE, "down")
+		self.assertIn(ACCOUNT, linked)
+		self.assertNotIn(HOLDER, linked)
+
+
+def _add_sensitive(pairs: list) -> None:
+	"""More Sensitive Fields rows inside a test. `_mark_sensitive` already clears the cache after it."""
+	settings = frappe.get_doc("Agent Settings")
+	for document_type, fieldname in pairs:
+		settings.append("sensitive_fields", {"document_type": document_type, "fieldname": fieldname})
+	settings.flags.ignore_permissions = True
+	settings.save(ignore_permissions=True)
+	frappe.clear_document_cache("Agent Settings", "Agent Settings")
+
+
 def _mark_sensitive(test: AgentTestCase) -> None:
 	"""Add the payee rows to Agent Settings → Sensitive Fields for this test only.
 
 	The Single is cached, so the cache is cleared again after the rollback, or the
 	rows would outlive this test in every later one.
 	"""
-	settings = frappe.get_doc("Agent Settings")
-	for fieldname in SENSITIVE:
-		settings.append("sensitive_fields", {"document_type": PAYEE_DT, "fieldname": fieldname})
-	settings.flags.ignore_permissions = True
-	settings.save(ignore_permissions=True)
-	frappe.clear_document_cache("Agent Settings", "Agent Settings")
+	_add_sensitive([(PAYEE_DT, fieldname) for fieldname in SENSITIVE])
 	test.addCleanup(frappe.clear_document_cache, "Agent Settings", "Agent Settings")
 	test.addCleanup(frappe.db.rollback)
 
@@ -251,3 +331,21 @@ def _ensure_payee_doctype() -> None:
 
 	_make_user(PAYEE_READER, "Payee Reader", ["Agent User", READER_ROLE])
 	_make_user(PAYEE_UNMASKER, "Payee Unmasker", ["Agent User", UNMASKER_ROLE])
+
+
+def _ensure_account_doctype() -> None:
+	"""An account that links to a payee, with a holder name to title it by."""
+	_make_doctype(
+		ACCOUNT_DT,
+		"account_label",
+		fields=[
+			{"fieldname": "account_label", "fieldtype": "Data", "label": "Account", "reqd": 1, "unique": 1},
+			{"fieldname": "holder_name", "fieldtype": "Data", "label": "Holder Name"},
+			{"fieldname": "payee", "fieldtype": "Link", "label": "Payee", "options": PAYEE_DT},
+		],
+		permissions=[
+			{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
+			{"role": READER_ROLE, "read": 1, "report": 1},
+			{"role": UNMASKER_ROLE, "read": 1, "report": 1, "mask": 1},
+		],
+	)
