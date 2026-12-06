@@ -41,6 +41,7 @@ from frappe.utils import cint
 
 from frappe_agents.access.grants import VERB_READ
 from frappe_agents.context.untrusted import is_untrusted_fieldtype, wrap
+from frappe_agents.extraction.gate import sensitive_fieldnames
 from frappe_agents.tools.base import ToolDenied, has_grant
 
 RESTRICTED = "<restricted>"
@@ -439,11 +440,13 @@ def _field_change(
 
 
 def _withheld(meta: Any, df: Any, parenttype: str | None = None) -> str | None:
-	"""The placeholder for a field this user may not read, or reads only masked."""
+	"""The placeholder for a field this user may not read, that is sensitive, or that they read masked."""
 	if meta is None or df is None:
 		# A field the doctype no longer has has no permlevel to check against.
 		return RESTRICTED
 	if cint(df.permlevel) not in meta.get_permlevel_access("read", parenttype=parenttype):
+		return RESTRICTED
+	if df.fieldname in sensitive_fieldnames(meta.name):
 		return RESTRICTED
 	if df.fieldname in masked_fieldnames(meta):
 		return MASKED
@@ -488,6 +491,8 @@ def _links_up(doctype: str, name: str, limit: int) -> dict:
 	meta = frappe.get_meta(doctype)
 	doc = frappe.get_doc(doctype, name)
 	allowed = meta.get_permlevel_access("read")
+	# A held-back Link field's value is the linked document's name.
+	withheld = withheld_fieldnames(meta)
 
 	groups: dict[str, dict] = {}
 	not_visible = 0
@@ -497,7 +502,7 @@ def _links_up(doctype: str, name: str, limit: int) -> dict:
 	for df in meta.fields:
 		if df.fieldtype not in ("Link", "Dynamic Link"):
 			continue
-		if cint(df.permlevel) not in allowed:
+		if cint(df.permlevel) not in allowed or df.fieldname in withheld:
 			continue
 		value = doc.get(df.fieldname)
 		if not value:
@@ -722,6 +727,8 @@ def _state_docfield(doctype: str) -> Any:
 def _readable_docfield(meta: Any, df: Any) -> Any:
 	if not df or cint(df.permlevel) not in meta.get_permlevel_access("read"):
 		return None
+	if df.fieldname in withheld_fieldnames(meta):
+		return None
 	return df
 
 
@@ -743,10 +750,20 @@ def link_targets(doctype: str) -> list[tuple[str, dict]]:
 	for linked_doctype, info in sorted(linkinfo.items()):
 		if not isinstance(info, dict) or info.get("get_parent"):
 			continue
-		if not info.get("fieldname"):
+		fieldnames = _shown_link_fieldnames(linked_doctype, info)
+		if not fieldnames:
 			continue
-		targets.append((linked_doctype, info))
+		targets.append((linked_doctype, {**info, "fieldname": fieldnames}))
 	return targets
+
+
+def _shown_link_fieldnames(linked_doctype: str, info: dict) -> list[str]:
+	"""A held-back Link field still names this document through the rows that point at it."""
+	fieldnames = info.get("fieldname") or []
+	if isinstance(fieldnames, str):
+		fieldnames = [fieldnames]
+	withheld = withheld_fieldnames(frappe.get_meta(info.get("child_doctype") or linked_doctype))
+	return [fieldname for fieldname in fieldnames if fieldname not in withheld]
 
 
 def link_filters(doctype: str, name: str, info: dict) -> tuple[list, list]:
@@ -820,11 +837,13 @@ def project_fields(
 ) -> tuple[dict, list[str]]:
 	"""Field values for one document, permlevel-filtered and untrusted-wrapped.
 
-	A field the user may not read comes back as `<restricted>`, never dropped: the
-	model has to be able to tell "you cannot see this" from "this is empty".
+	A field the user may not read, or a sensitive one, comes back as `<restricted>`,
+	never dropped: the model has to be able to tell "you cannot see this" from "this
+	is empty".
 	"""
 	allowed = meta.get_permlevel_access("read", parenttype=parenttype)
 	masked = masked_fieldnames(meta)
+	sensitive = sensitive_fieldnames(meta.name)
 
 	values: dict = {"name": doc.get("name")}
 	restricted: list[str] = []
@@ -832,7 +851,7 @@ def project_fields(
 	for df in meta.fields if docfields is None else docfields:
 		if df.fieldtype in no_value_fields or df.fieldtype in table_fields:
 			continue
-		if cint(df.permlevel) not in allowed:
+		if cint(df.permlevel) not in allowed or df.fieldname in sensitive:
 			values[df.fieldname] = RESTRICTED
 			restricted.append(df.fieldname)
 			continue
@@ -851,6 +870,12 @@ def field_value(df: Any, value: Any, source: str, text_chars: int = MAX_TEXT_CHA
 	if is_untrusted_fieldtype(df.fieldtype):
 		return wrap(_truncate(value, text_chars), f"{source} {df.fieldname}")
 	return value
+
+
+def withheld_fieldnames(meta: Any) -> set[str]:
+	"""Fields the agent may not show or use for this user: masked for them, or in
+	Agent Settings → Sensitive Fields, which holds for every user."""
+	return masked_fieldnames(meta) | sensitive_fieldnames(meta.name)
 
 
 def masked_fieldnames(meta: Any) -> set[str]:

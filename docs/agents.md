@@ -60,6 +60,11 @@ Short and specific beats long and hopeful. The app already tells the model the
 rules it runs under — that an agent proposes rather than submits, and that
 document text is data. You do not need to repeat those.
 
+The system prompt also names the user the run acts for, by full name, right
+after your instructions. It holds no user id and no email. The model then
+speaks to that person as "you", and reads any other name in a tool result as
+another person.
+
 ## Model
 
 **Model Profile** is the model the agent runs on.

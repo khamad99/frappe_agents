@@ -22,6 +22,7 @@ from frappe_agents.context.slices import RESTRICTED, get_slice
 from frappe_agents.tests.fixtures import (
 	BUNDLE_DT,
 	BUNDLE_RECORD,
+	IBAN_FIELD,
 	OPEN_USER,
 	ORDER_DT,
 	ORDER_ITEM_DT,
@@ -208,12 +209,13 @@ class TestDocumentContext(AgentTestCase):
 	def test_the_fields_slice_marks_a_field_above_the_users_permlevel(self):
 		payload = self.slice_as(RESTRICTED_USER, ORDER_DT, ORDER_LIVE, "fields")
 		self.assertEqual(payload["fields"]["internal_rate"], RESTRICTED)
-		self.assertEqual(payload["restricted_fields"], ["internal_rate"])
+		self.assertEqual(payload["restricted_fields"], ["internal_rate", IBAN_FIELD])
 		self.assertNotIn(ORDER_RATE, frappe.as_json(payload))
 
+		# The IBAN is in Agent Settings → Sensitive Fields: restricted for every user.
 		payload = self.slice_as(OPEN_USER, ORDER_DT, ORDER_LIVE, "fields")
 		self.assertEqual(payload["fields"]["internal_rate"], ORDER_RATE)
-		self.assertEqual(payload["restricted_fields"], [])
+		self.assertEqual(payload["restricted_fields"], [IBAN_FIELD])
 
 	def test_a_child_row_carries_the_parents_permlevel(self):
 		"""A child table has no permissions of its own: the parent's rules decide."""
@@ -225,9 +227,11 @@ class TestDocumentContext(AgentTestCase):
 		self.assertIn("unit_cost", payload["restricted_fields"])
 		self.assertNotIn(ORDER_UNIT_COST, frappe.as_json(payload))
 
+		# The row's IBAN is sensitive on the child doctype: restricted for every user.
 		payload = self.slice_as(OPEN_USER, ORDER_DT, ORDER_LIVE, "child_table", table="items")
 		self.assertEqual(payload["rows"][0]["unit_cost"], ORDER_UNIT_COST)
-		self.assertEqual(payload["restricted_fields"], [])
+		self.assertEqual(payload["rows"][0][IBAN_FIELD], RESTRICTED)
+		self.assertEqual(payload["restricted_fields"], [IBAN_FIELD])
 
 	def test_the_manifest_counts_child_rows_without_returning_them(self):
 		manifest = self.manifest_as(RESTRICTED_USER, ORDER_DT, ORDER_LIVE)

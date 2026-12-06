@@ -30,9 +30,9 @@ from frappe.utils import cint, flt, getdate
 
 from frappe_agents.context.slices import (
 	has_row_permission_hook,
-	masked_fieldnames,
 	may_read,
 	status_word,
+	withheld_fieldnames,
 )
 from frappe_agents.tools.base import CAPABILITY_READ, ToolDenied, row_cap
 from frappe_agents.tools.charts import CHART_TYPES, MAX_TITLE, build_chart, resolve_chart
@@ -97,9 +97,10 @@ def aggregate_documents(payload: dict) -> dict:
 	fields = _FieldCheck(meta)
 	metrics = _resolve_metrics(payload.get("metrics"), fields)
 	groups = _resolve_groups(payload.get("group_by"), fields)
+	# Before the shared filter check, so a held-back field gets this tool's own refusal.
+	for fieldname in _filter_names(payload.get("filters")):
+		fields.require_shown(fieldname, "filter")
 	filters = _resolve_filters(meta, payload.get("filters"), fields.allowed_levels)
-	for fieldname in filters:
-		fields.require_unmasked(fieldname, "filter")
 	limit = _resolve_limit(payload.get("limit"), row_cap(doctype, MAX_GROUPS))
 	include_cancelled = _as_bool(payload.get("include_cancelled"))
 	chart_spec = resolve_chart(payload.get("chart"))
@@ -153,10 +154,10 @@ class _FieldCheck:
 	def __init__(self, meta: Any):
 		self.meta = meta
 		self.allowed_levels = meta.get_permlevel_access("read")
-		self.masked = masked_fieldnames(meta)
+		self.withheld = withheld_fieldnames(meta)
 
 	def fieldtype(self, fieldname: Any, use: str) -> str:
-		"""The field's type, after the same permission checks a filter gets — and masking."""
+		"""The field's type, after the same permission checks a filter gets."""
 		if not isinstance(fieldname, str) or not fieldname.strip():
 			raise ValueError(f"Every {use} needs a fieldname.")
 		fieldname = fieldname.strip()
@@ -176,16 +177,22 @@ class _FieldCheck:
 			)
 		if cint(df.permlevel) not in self.allowed_levels:
 			raise ToolDenied(f"You are not allowed to {use} {self.meta.name} on {fieldname}.")
-		self.require_unmasked(fieldname, use)
+		self.require_shown(fieldname, use)
 		return df.fieldtype
 
-	def require_unmasked(self, fieldname: str, use: str) -> None:
-		if fieldname in self.masked:
-			raise ToolDenied(f"{fieldname} on {self.meta.name} is masked for you, so you cannot {use} on it.")
+	def require_shown(self, fieldname: str, use: str) -> None:
+		if fieldname in self.withheld:
+			raise ToolDenied(
+				f"{fieldname} on {self.meta.name} is masked or sensitive, so you cannot {use} on it."
+			)
 
 	def readable(self, fieldname: str) -> bool:
 		df = self.meta.get_field(fieldname)
-		return bool(df) and cint(df.permlevel) in self.allowed_levels and fieldname not in self.masked
+		return bool(df) and cint(df.permlevel) in self.allowed_levels and fieldname not in self.withheld
+
+
+def _filter_names(filters: Any) -> list:
+	return list(filters) if isinstance(filters, dict) else []
 
 
 def _resolve_metrics(requested: Any, fields: _FieldCheck) -> list[dict]:

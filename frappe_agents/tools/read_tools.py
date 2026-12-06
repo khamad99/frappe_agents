@@ -33,6 +33,7 @@ from frappe_agents.context.slices import (
 	has_row_permission_hook,
 	may_read,
 	status_word,
+	withheld_fieldnames,
 	workflow_state_docfield,
 )
 from frappe_agents.documents import reader
@@ -310,6 +311,7 @@ def _resolve_fields(
 	if also:
 		requested = [*requested, also]
 
+	withheld = withheld_fieldnames(meta)
 	fields: list[str] = []
 	restricted: list[str] = []
 	for raw in requested:
@@ -333,7 +335,7 @@ def _resolve_fields(
 			)
 		if df.fieldtype in no_value_fields:
 			continue
-		if cint(df.permlevel) not in allowed_levels:
+		if cint(df.permlevel) not in allowed_levels or fieldname in withheld:
 			if fieldname not in restricted:
 				restricted.append(fieldname)
 			continue
@@ -364,6 +366,7 @@ def _resolve_filters(meta: Any, filters: Any, allowed_levels: list) -> dict:
 	if not isinstance(filters, dict):
 		raise ValueError("filters must be an object of fieldname to value.")
 
+	withheld = withheld_fieldnames(meta)
 	for fieldname in filters:
 		if fieldname in STANDARD_FIELDS:
 			continue
@@ -378,7 +381,7 @@ def _resolve_filters(meta: Any, filters: Any, allowed_levels: list) -> dict:
 					STANDARD_FIELDS,
 				)
 			)
-		if cint(df.permlevel) not in allowed_levels:
+		if cint(df.permlevel) not in allowed_levels or fieldname in withheld:
 			raise ToolDenied(f"You are not allowed to filter {meta.name} on {fieldname}.")
 	return filters
 
@@ -421,7 +424,7 @@ def _resolve_order_by(meta: Any, order_by: Any, allowed_levels: list) -> str:
 					STANDARD_FIELDS,
 				)
 			)
-		if cint(df.permlevel) not in allowed_levels:
+		if cint(df.permlevel) not in allowed_levels or fieldname in withheld_fieldnames(meta):
 			raise ToolDenied(f"You are not allowed to order {meta.name} by {fieldname}.")
 
 	return f"{fieldname} {direction}"

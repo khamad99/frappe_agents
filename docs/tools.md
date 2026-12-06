@@ -54,6 +54,18 @@ On a doctype with an active Workflow, `search_documents`, `get_document_context`
 and the fields and links slices also give each document's `workflow_state`.
 `status_word` stays DRAFT, SUBMITTED or CANCELLED.
 
+`search_documents` returns `<restricted>` for a field the running user may not
+read, sees masked, or that is in **Agent Settings → Sensitive Fields**. A user
+who holds the **Mask** right at the field's permlevel gets the masked field's
+value, as in the Desk. A sensitive field is `<restricted>` for every user, also
+one who reads it in the Desk. `search_documents` refuses such a field in a
+filter or an order. `aggregate_documents` refuses it in a total, a group or a
+filter. `get_document_context` and the slices show `<restricted>` for a
+sensitive field and `<masked>` for a masked one. The links slice does not
+follow a held-back Link field, in either direction, and it leaves out a linked
+document's title when the title field is held back. `run_report` does not hold
+back a sensitive field. It returns the columns the report returns.
+
 An unknown field name in `search_documents` or `aggregate_documents` gets a
 hint after the error: the nearest fields the running user may read, or why a
 child-table field cannot be used. The hint never names a field above the user's
@@ -78,8 +90,9 @@ than the page.
   document before it counts it. It checks up to 5,000 documents. When more
   match, it refuses and asks for narrower filters. It never gives a total over
   part of the data.
-- It refuses a field the running user may not read, or sees masked, in a total,
-  a group or a filter. A total cannot show `<restricted>` the way a list can.
+- It refuses a field the running user may not read, sees masked, or that is in
+  **Agent Settings → Sensitive Fields**, in a total, a group or a filter. A total
+  cannot show `<restricted>` the way a list can.
 - It leaves cancelled documents out unless the call asks for them.
 - When money is in more than one currency, it splits the total by currency. It
   does not convert currencies.
