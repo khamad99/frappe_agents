@@ -14,8 +14,7 @@ import frappe
 from frappe.model import no_value_fields, table_fields
 from frappe.utils import cint
 
-from frappe_agents.context.slices import masked_fieldnames
-from frappe_agents.extraction.gate import sensitive_fieldnames
+from frappe_agents.context.slices import withheld_fieldnames
 
 STATUS_WORD = "status_word"
 MAX_SUGGESTIONS = 3
@@ -65,7 +64,7 @@ def _child_table_hint(meta: Any, table: Any, child_field: str, allowed_levels: l
 
 def _readable(meta: Any, allowed_levels: list, fieldtypes: Any = None) -> dict:
 	"""The fields this user may read, by fieldname: value fields, or only `fieldtypes`."""
-	hidden = masked_fieldnames(meta) | sensitive_fieldnames(meta.name)
+	hidden = withheld_fieldnames(meta)
 	readable = {}
 	for df in meta.fields:
 		if fieldtypes is not None and df.fieldtype not in fieldtypes:

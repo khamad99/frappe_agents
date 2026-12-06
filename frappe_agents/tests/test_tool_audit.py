@@ -160,7 +160,8 @@ class TestToolAuditRedaction(AgentTestCase):
 		)
 		self.assertTrue(updated["ok"], updated["error"])
 
-		# A filter on a masked field: the value is in the read, not in a write.
+		# A filter on a masked field: the value is in the read, not in a write. The
+		# read tools refuse the filter, and the refused call's row is audited too.
 		call_tool(
 			DRAFT_USER,
 			"search_documents",
@@ -188,11 +189,11 @@ class TestToolAuditRedaction(AgentTestCase):
 			[call.tool for call in calls],
 			["create_draft", "update_draft", "search_documents", "update_draft"],
 		)
-		# Three that worked and one that did not. The outcome is the other half of
-		# what an auditor came for, so it survives redaction on all four.
+		# Two that worked, one refused and one that failed. The outcome is the other
+		# half of what an auditor came for, so it survives redaction on all four.
 		self.assertEqual(
 			[call.outcome for call in calls],
-			["Success", "Success", "Success", "Error"],
+			["Success", "Success", "Denied", "Error"],
 		)
 
 		secrets = (self.PASSWORD, self.TOKEN, VENDOR_IBAN, ALTERED_IBAN)

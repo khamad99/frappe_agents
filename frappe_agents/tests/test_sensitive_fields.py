@@ -1,0 +1,253 @@
+# Copyright (c) 2026, Malik AlZubaidi and contributors
+# For license information, please see LICENSE
+
+"""The read tools hold back masked and sensitive fields.
+
+Two sources say a field is held back. Frappe masks a field for a user who lacks
+the `mask` right at its permlevel, so that user's search shows "<restricted>"
+and a user with the right gets the value, as in the Desk. Agent Settings →
+Sensitive Fields holds for every user, also one who reads the field in the Desk:
+the value never reaches the model, whoever asks.
+
+A held-back field is never filtered, ordered, totalled or grouped on either: a
+filter that matches is as good as the value.
+
+The cast is local to this module. `FA Test Payee` has a sensitive phone in its
+list view, a sensitive balance, a masked mobile number and a plain email.
+`PAYEE_READER` reads it with no `mask` right. `PAYEE_UNMASKER` reads it and holds
+the `mask` right.
+"""
+
+import json
+
+import frappe
+
+from frappe_agents.context.slices import MASKED, RESTRICTED, get_slice
+from frappe_agents.tests.fixtures import (
+	AgentTestCase,
+	_make_doctype,
+	_make_user,
+	as_user,
+	call_tool,
+	make_matrix_agent,
+	rule,
+)
+
+PAYEE_DT = "FA Test Payee"
+READER_ROLE = "FA Test Payee Reader"
+UNMASKER_ROLE = "FA Test Payee Unmasker"
+PAYEE_READER = "fa-payee-reader@example.com"
+PAYEE_UNMASKER = "fa-payee-unmasker@example.com"
+
+PAYEE = "FA Payee Leak Probe"
+PHONE = "+971500001234"
+MOBILE = "+971509999999"
+EMAIL = "probe@example.com"
+SENSITIVE = ("phone", "balance")
+
+
+class SensitiveFieldsTestCase(AgentTestCase):
+	def setUp(self) -> None:
+		super().setUp()
+		_ensure_payee_doctype()
+		_mark_sensitive(self)
+		frappe.get_doc(
+			{
+				"doctype": PAYEE_DT,
+				"payee_name": PAYEE,
+				"phone": PHONE,
+				"mobile_no": MOBILE,
+				"email_id": EMAIL,
+				"balance": 500,
+			}
+		).insert(ignore_permissions=True)
+		self.agent = make_matrix_agent([rule(PAYEE_DT, can_read=1)], autonomy="Suggest")
+
+	def call(self, user: str, tool: str, args: dict) -> dict:
+		payload, _ = call_tool(user, tool, dict(args, doctype=PAYEE_DT), self.agent.name)
+		return payload
+
+	def search(self, user: str, **args) -> dict:
+		payload = self.call(user, "search_documents", args)
+		self.assertTrue(payload["ok"], payload["error"])
+		return payload["result"]
+
+	def refused(self, user: str, tool: str, args: dict) -> str:
+		payload = self.call(user, tool, args)
+		self.assertFalse(payload["ok"], payload.get("result"))
+		return payload["error"]
+
+
+class TestSearch(SensitiveFieldsTestCase):
+	def test_search_shows_restricted_for_a_sensitive_field(self):
+		result = self.search(PAYEE_READER, fields=["name", "phone"])
+
+		self.assertEqual(result["rows"][0]["phone"], RESTRICTED)
+		self.assertEqual(result["restricted_fields"], ["phone"])
+
+		# phone is in the list view, so the default columns ask for it too.
+		default = self.search(PAYEE_READER)
+		self.assertEqual(default["rows"][0]["phone"], RESTRICTED)
+		self.assertIn("phone", default["restricted_fields"])
+
+	def test_search_shows_restricted_for_a_masked_field(self):
+		result = self.search(PAYEE_READER, fields=["name", "mobile_no"])
+
+		self.assertEqual(result["rows"][0]["mobile_no"], RESTRICTED)
+		self.assertEqual(result["restricted_fields"], ["mobile_no"])
+
+	def test_a_user_with_the_mask_right_sees_the_value(self):
+		"""Frappe does not mask the field for this user, so neither does the agent."""
+		result = self.search(PAYEE_UNMASKER, fields=["name", "mobile_no"], filters={"mobile_no": MOBILE})
+
+		self.assertEqual(result["rows"][0]["mobile_no"], MOBILE)
+		self.assertEqual(result["restricted_fields"], [])
+
+	def test_a_sensitive_field_is_restricted_for_a_user_who_reads_it(self):
+		"""Sensitive Fields hold for every user, also one who reads the field in the Desk."""
+		result = self.search(PAYEE_UNMASKER, fields=["name", "phone"])
+		self.assertEqual(result["rows"][0]["phone"], RESTRICTED)
+
+		payload = self.call(PAYEE_UNMASKER, "get_document_slice", {"name": PAYEE, "slice": "fields"})
+		self.assertTrue(payload["ok"], payload["error"])
+		self.assertEqual(payload["result"]["fields"]["phone"], RESTRICTED)
+
+	def test_search_refuses_a_filter_on_a_masked_or_sensitive_field(self):
+		for fieldname, value in (("phone", PHONE), ("mobile_no", MOBILE)):
+			with self.subTest(fieldname=fieldname):
+				error = self.refused(PAYEE_READER, "search_documents", {"filters": {fieldname: value}})
+
+				self.assertEqual(error, f"You are not allowed to filter {PAYEE_DT} on {fieldname}.")
+
+	def test_search_refuses_an_order_on_a_masked_or_sensitive_field(self):
+		for fieldname in ("phone", "mobile_no"):
+			with self.subTest(fieldname=fieldname):
+				error = self.refused(PAYEE_READER, "search_documents", {"order_by": f"{fieldname} asc"})
+
+				self.assertEqual(error, f"You are not allowed to order {PAYEE_DT} by {fieldname}.")
+
+	def test_a_field_not_marked_stays_readable(self):
+		"""The control. Without it, a tool that held back every field would pass the rest."""
+		result = self.search(
+			PAYEE_READER, fields=["name", "email_id"], filters={"email_id": EMAIL}, order_by="email_id asc"
+		)
+
+		self.assertEqual(result["rows"][0]["email_id"], EMAIL)
+		self.assertEqual(result["restricted_fields"], [])
+
+	def test_the_hint_hides_the_same_fields_the_tools_hide(self):
+		for near in ("phon", "mobile_n"):
+			with self.subTest(near=near):
+				error = self.refused(PAYEE_READER, "search_documents", {"fields": [near]})
+
+				self.assertEqual(error, f"Unknown field {near} on {PAYEE_DT}.")
+
+		self.assertIn(
+			"Did you mean email_id", self.refused(PAYEE_READER, "search_documents", {"fields": ["email_i"]})
+		)
+
+
+class TestTotals(SensitiveFieldsTestCase):
+	def test_aggregate_refuses_a_sensitive_field_in_a_metric_a_group_and_a_filter(self):
+		uses = (
+			({"metrics": [{"fn": "sum", "field": "balance"}]}, "sum"),
+			({"group_by": ["phone"]}, "group"),
+			({"filters": {"phone": PHONE}}, "filter"),
+		)
+		for args, use in uses:
+			with self.subTest(args=args):
+				error = self.refused(PAYEE_UNMASKER, "aggregate_documents", args)
+
+				field = "balance" if use == "sum" else "phone"
+				self.assertEqual(
+					error, f"{field} on {PAYEE_DT} is masked or sensitive, so you cannot {use} on it."
+				)
+
+
+class TestSlices(SensitiveFieldsTestCase):
+	def test_the_fields_slice_shows_restricted_for_a_sensitive_field(self):
+		payload = self.call(PAYEE_READER, "get_document_slice", {"name": PAYEE, "slice": "fields"})
+		self.assertTrue(payload["ok"], payload["error"])
+		fields = payload["result"]
+
+		self.assertEqual(fields["fields"]["phone"], RESTRICTED)
+		self.assertEqual(fields["fields"]["balance"], RESTRICTED)
+		self.assertEqual(fields["fields"]["mobile_no"], MASKED)
+		self.assertEqual(fields["fields"]["email_id"], EMAIL)
+		self.assertEqual(sorted(fields["restricted_fields"]), sorted(SENSITIVE))
+
+		context = self.call(PAYEE_READER, "get_document_context", {"name": PAYEE})
+		self.assertTrue(context["ok"], context["error"])
+		self.assertEqual(context["result"]["doc"]["phone"], RESTRICTED)
+		self.assertIn("phone", context["result"]["doc"]["restricted_fields"])
+
+	def test_a_version_row_of_a_sensitive_field_is_withheld(self):
+		frappe.db.set_value("DocType", PAYEE_DT, "track_changes", 1)
+		frappe.clear_cache(doctype=PAYEE_DT)
+		self.addCleanup(frappe.clear_cache, doctype=PAYEE_DT)
+		self.addCleanup(frappe.db.rollback)
+		frappe.get_doc(
+			{
+				"doctype": "Version",
+				"ref_doctype": PAYEE_DT,
+				"docname": PAYEE,
+				"data": json.dumps({"changed": [["phone", PHONE, "+971500005678"]]}),
+			}
+		).insert(ignore_permissions=True)
+
+		with as_user(PAYEE_UNMASKER):
+			versions = get_slice(PAYEE_DT, PAYEE, "versions")["versions"]
+
+		changes = [change for version in versions for change in version.get("changes", [])]
+		self.assertEqual(changes, [{"field": "phone", "from": RESTRICTED, "to": RESTRICTED}])
+
+
+def _mark_sensitive(test: AgentTestCase) -> None:
+	"""Add the payee rows to Agent Settings → Sensitive Fields for this test only.
+
+	The Single is cached, so the cache is cleared again after the rollback, or the
+	rows would outlive this test in every later one.
+	"""
+	settings = frappe.get_doc("Agent Settings")
+	for fieldname in SENSITIVE:
+		settings.append("sensitive_fields", {"document_type": PAYEE_DT, "fieldname": fieldname})
+	settings.flags.ignore_permissions = True
+	settings.save(ignore_permissions=True)
+	frappe.clear_document_cache("Agent Settings", "Agent Settings")
+	test.addCleanup(frappe.clear_document_cache, "Agent Settings", "Agent Settings")
+	test.addCleanup(frappe.db.rollback)
+
+
+def _ensure_payee_doctype() -> None:
+	for role in (READER_ROLE, UNMASKER_ROLE):
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
+				ignore_permissions=True
+			)
+
+	_make_doctype(
+		PAYEE_DT,
+		"payee_name",
+		fields=[
+			{
+				"fieldname": "payee_name",
+				"fieldtype": "Data",
+				"label": "Payee Name",
+				"reqd": 1,
+				"unique": 1,
+				"in_list_view": 1,
+			},
+			{"fieldname": "phone", "fieldtype": "Data", "label": "Phone", "in_list_view": 1},
+			{"fieldname": "mobile_no", "fieldtype": "Data", "label": "Mobile No", "mask": 1},
+			{"fieldname": "email_id", "fieldtype": "Data", "label": "Email Id"},
+			{"fieldname": "balance", "fieldtype": "Currency", "label": "Balance"},
+		],
+		permissions=[
+			{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
+			{"role": READER_ROLE, "read": 1, "report": 1},
+			{"role": UNMASKER_ROLE, "read": 1, "report": 1, "mask": 1},
+		],
+	)
+
+	_make_user(PAYEE_READER, "Payee Reader", ["Agent User", READER_ROLE])
+	_make_user(PAYEE_UNMASKER, "Payee Unmasker", ["Agent User", UNMASKER_ROLE])
