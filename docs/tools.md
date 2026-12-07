@@ -60,7 +60,8 @@ lists the last kind in `held_back_by_agent_settings`. A user who holds the
 **Mask** right at the field's permlevel gets the masked field's value, as in the
 Desk. A sensitive field is `<restricted>` for every user, also one who reads it
 in the Desk. `search_documents` refuses such a field in a filter or an order.
-`aggregate_documents` refuses it in a total, a group or a filter.
+`aggregate_documents` refuses it in a total, a group or a filter. For a sensitive
+field, the refusal says that the agent settings hold it back.
 `get_document_context` and the slices show `<restricted>` for a sensitive field
 and `<masked>` for a masked one, and list the sensitive ones in
 `held_back_by_agent_settings`. The links slice does not follow a held-back Link

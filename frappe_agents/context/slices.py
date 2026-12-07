@@ -67,6 +67,8 @@ COUNT_CAP = 100
 MIN_SCRUBBED_CHARS = 4
 # Fixed options, not personal data. "Maintenance" would be hidden everywhere.
 UNSCRUBBED_FIELDTYPES = ("Select", "Check")
+# A refusal for a sensitive field says who holds it back, as the results do.
+SETTINGS_REFUSAL = "The agent settings hold back {0} on {1}, so you cannot {2}."
 
 COMMUNICATION_FIELDS = (
 	"name",
@@ -922,6 +924,13 @@ def held_by_settings(doctype: str, fieldnames: list[str]) -> list[str]:
 	in their order, so the model can say who held the value back."""
 	sensitive = sensitive_fieldnames(doctype)
 	return [fieldname for fieldname in fieldnames if fieldname in sensitive]
+
+
+def settings_refusal(doctype: str, fieldname: str, use: str) -> str | None:
+	"""The refusal for a field Sensitive Fields holds back, or None for any other field."""
+	if fieldname not in sensitive_fieldnames(doctype):
+		return None
+	return SETTINGS_REFUSAL.format(fieldname, doctype, use)
 
 
 def withheld_fieldnames(meta: Any) -> set[str]:

@@ -33,6 +33,7 @@ from frappe_agents.context.slices import (
 	has_row_permission_hook,
 	held_by_settings,
 	may_read,
+	settings_refusal,
 	status_word,
 	withheld_fieldnames,
 	workflow_state_docfield,
@@ -434,7 +435,10 @@ def _resolve_filters(meta: Any, filters: Any, allowed_levels: list) -> dict:
 				)
 			)
 		if cint(df.permlevel) not in allowed_levels or fieldname in withheld:
-			raise ToolDenied(f"You are not allowed to filter {meta.name} on {fieldname}.")
+			raise ToolDenied(
+				settings_refusal(meta.name, fieldname, "filter on it")
+				or f"You are not allowed to filter {meta.name} on {fieldname}."
+			)
 	return filters
 
 
@@ -477,7 +481,10 @@ def _resolve_order_by(meta: Any, order_by: Any, allowed_levels: list) -> str:
 				)
 			)
 		if cint(df.permlevel) not in allowed_levels or fieldname in withheld_fieldnames(meta):
-			raise ToolDenied(f"You are not allowed to order {meta.name} by {fieldname}.")
+			raise ToolDenied(
+				settings_refusal(meta.name, fieldname, "order by it")
+				or f"You are not allowed to order {meta.name} by {fieldname}."
+			)
 
 	return f"{fieldname} {direction}"
 

@@ -166,14 +166,20 @@ class TestSearch(SensitiveFieldsTestCase):
 			with self.subTest(fieldname=fieldname, value=value):
 				error = self.refused(PAYEE_READER, "search_documents", {"filters": {fieldname: value}})
 
-				self.assertEqual(error, f"You are not allowed to filter {PAYEE_DT} on {fieldname}.")
+				if fieldname in SENSITIVE:
+					self.assertEqual(error, _settings_refusal(fieldname, "filter on it"))
+				else:
+					self.assertEqual(error, f"You are not allowed to filter {PAYEE_DT} on {fieldname}.")
 
 	def test_search_refuses_an_order_on_a_masked_or_sensitive_field(self):
 		for fieldname in ("phone", "mobile_no"):
 			with self.subTest(fieldname=fieldname):
 				error = self.refused(PAYEE_READER, "search_documents", {"order_by": f"{fieldname} asc"})
 
-				self.assertEqual(error, f"You are not allowed to order {PAYEE_DT} by {fieldname}.")
+				if fieldname in SENSITIVE:
+					self.assertEqual(error, _settings_refusal(fieldname, "order by it"))
+				else:
+					self.assertEqual(error, f"You are not allowed to order {PAYEE_DT} by {fieldname}.")
 
 	def test_a_field_not_marked_stays_readable(self):
 		"""The control. Without it, a tool that held back every field would pass the rest."""
@@ -208,9 +214,18 @@ class TestTotals(SensitiveFieldsTestCase):
 				error = self.refused(PAYEE_UNMASKER, "aggregate_documents", args)
 
 				field = "balance" if use == "sum" else "phone"
-				self.assertEqual(
-					error, f"{field} on {PAYEE_DT} is masked or sensitive, so you cannot {use} on it."
-				)
+				self.assertEqual(error, _settings_refusal(field, f"{use} on it"))
+
+	def test_a_refusal_names_the_agent_settings_only_for_a_sensitive_field(self):
+		"""The model says who held the field back, as it does for a '<restricted>' value."""
+		sensitive = self.refused(PAYEE_READER, "aggregate_documents", {"group_by": ["phone"]})
+		masked = self.refused(PAYEE_READER, "aggregate_documents", {"group_by": ["mobile_no"]})
+
+		self.assertIn("The agent settings hold back phone", sensitive)
+		self.assertEqual(
+			masked, f"mobile_no on {PAYEE_DT} is masked or sensitive, so you cannot group on it."
+		)
+		self.assertNotIn("agent settings", masked)
 
 
 class TestSlices(SensitiveFieldsTestCase):
@@ -535,6 +550,10 @@ class TestToolDescriptions(AgentTestCase):
 		for tool, sentence in expected.items():
 			with self.subTest(tool=tool):
 				self.assertIn(sentence, descriptions[tool])
+
+
+def _settings_refusal(fieldname: str, use: str) -> str:
+	return f"The agent settings hold back {fieldname} on {PAYEE_DT}, so you cannot {use}."
 
 
 def _make_payee_report() -> None:
