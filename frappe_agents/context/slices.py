@@ -62,6 +62,11 @@ MAX_ATTACHMENTS = 50
 MAX_TEXT_CHARS = 2_000
 MAX_VALUE_CHARS = 200
 COUNT_CAP = 100
+# A held-back value shorter than this is not hidden in timeline text: it would
+# replace the same few characters in every sentence that holds them.
+MIN_SCRUBBED_CHARS = 4
+# Fixed options, not personal data. "Maintenance" would be hidden everywhere.
+UNSCRUBBED_FIELDTYPES = ("Select", "Check")
 
 COMMUNICATION_FIELDS = (
 	"name",
@@ -193,7 +198,8 @@ def _slice_child_table(doctype: str, name: str, params: dict) -> dict:
 
 def _slice_timeline(doctype: str, name: str, params: dict) -> dict:
 	limit = _limit(params.get("limit"), MAX_TIMELINE)
-	entries = _comments(doctype, name, limit) + _communications(doctype, name, limit)
+	held_back = _held_back_values(doctype, name)
+	entries = _comments(doctype, name, limit, held_back) + _communications(doctype, name, limit, held_back)
 	entries.sort(key=lambda entry: str(entry.get("when") or ""), reverse=True)
 	entries = entries[:limit]
 	return {"entries": entries, "count": len(entries), "limit": limit}
@@ -287,7 +293,42 @@ _HANDLERS = {
 }
 
 
-def _comments(doctype: str, name: str, limit: int) -> list[dict]:
+def _held_back_values(doctype: str, name: str) -> list[str]:
+	"""The values of the document's held-back fields, longest first.
+
+	A comment or an email can quote a value the fields slice holds back, a phone
+	number or a TRN. `get_doc` does not mask from v16.50 on, so the real values are
+	compared. Before that it masks, and a masked field's value is not known here.
+	"""
+	meta = frappe.get_meta(doctype)
+	doc = frappe.get_doc(doctype, name)
+	allowed = meta.get_permlevel_access("read")
+	withheld = withheld_fieldnames(meta)
+
+	values: set[str] = set()
+	for df in meta.fields:
+		if df.fieldtype in no_value_fields or df.fieldtype in table_fields:
+			continue
+		if df.fieldtype in UNSCRUBBED_FIELDTYPES:
+			continue
+		if cint(df.permlevel) in allowed and df.fieldname not in withheld:
+			continue
+		text = str(doc.get(df.fieldname) or "").strip()
+		if len(text) >= MIN_SCRUBBED_CHARS:
+			values.add(text)
+	return sorted(values, key=len, reverse=True)
+
+
+def _scrub(text: Any, held_back: list[str]) -> Any:
+	"""Each held-back value in a timeline text, replaced. Exact text only."""
+	if not text:
+		return text
+	for value in held_back:
+		text = text.replace(value, RESTRICTED)
+	return text
+
+
+def _comments(doctype: str, name: str, limit: int, held_back: list[str]) -> list[dict]:
 	rows = frappe.get_all(  # focal-doc-gated: see AGENTS.md ORM rule
 		"Comment",
 		fields=["name", "creation", "content", "owner", "comment_type"],
@@ -305,13 +346,15 @@ def _comments(doctype: str, name: str, limit: int) -> list[dict]:
 			"id": row.get("name"),
 			"when": row.get("creation"),
 			"by": row.get("owner"),
-			"content": wrap(_truncate(row.get("content"), MAX_TEXT_CHARS), f"Comment {row.get('name')}"),
+			"content": wrap(
+				_truncate(_scrub(row.get("content"), held_back), MAX_TEXT_CHARS), f"Comment {row.get('name')}"
+			),
 		}
 		for row in rows
 	]
 
 
-def _communications(doctype: str, name: str, limit: int) -> list[dict]:
+def _communications(doctype: str, name: str, limit: int, held_back: list[str]) -> list[dict]:
 	# Communication attaches two ways: reference_doctype/reference_name, and the
 	# timeline_links child table. Query both and union, or half the thread is missing.
 	rows = frappe.get_all(  # focal-doc-gated: see AGENTS.md ORM rule
@@ -345,7 +388,7 @@ def _communications(doctype: str, name: str, limit: int) -> list[dict]:
 	for row in rows:
 		subject = (row.get("subject") or "").strip()
 		body = row.get("content") or ""
-		text = f"{subject}\n\n{body}" if subject else body
+		text = _scrub(f"{subject}\n\n{body}" if subject else body, held_back)
 		entries.append(
 			{
 				"type": "communication",

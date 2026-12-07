@@ -67,6 +67,13 @@ and `<masked>` for a masked one, and list the sensitive ones in
 field, in either direction, and it leaves out a linked document's title when
 the title field is held back.
 
+The timeline slice shows `<restricted>` in place of each value of the
+document's held-back fields in comment and email text: fields above the user's
+permlevel, masked or sensitive, with a value of 4 characters or more, not Select
+or Check. It matches the exact text only, so a number written with spaces stays.
+On Frappe before v16.50 the document read masks a masked field, so its value is
+not hidden in the timeline.
+
 `run_report` shows `<restricted>` in every row of a column whose fieldname is
 masked for the user on the report's doctype, or is named in any Sensitive Fields
 row, whatever its doctype: a report column does not say which doctype it comes

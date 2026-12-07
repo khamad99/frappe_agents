@@ -16,6 +16,11 @@ The cast is local to this module. `FA Test Payee` has a sensitive phone in its
 list view, a sensitive balance, a masked mobile number and a plain email.
 `PAYEE_READER` reads it with no `mask` right. `PAYEE_UNMASKER` reads it and holds
 the `mask` right.
+
+The same holds where a held-back value turns up by another way: a report column,
+the doctype's field list, and a comment or an email that quotes the value. Each
+result names the fields the agent settings hold back, so the model can say who
+held the value back.
 """
 
 import json
@@ -31,14 +36,19 @@ from frappe_agents.tests.fixtures import (
 	ORDER_LIVE,
 	RESTRICTED_USER,
 	AgentTestCase,
+	_append_fields,
 	_make_child_doctype,
 	_make_doctype,
 	_make_user,
 	as_user,
 	call_tool,
+	make_comment,
 	make_matrix_agent,
 	rule,
 )
+from frappe_agents.tools.aggregate_tools import TOOLS as AGGREGATE_TOOLS
+from frappe_agents.tools.context_tools import TOOLS as CONTEXT_TOOLS
+from frappe_agents.tools.read_tools import TOOLS as READ_TOOLS
 
 PAYEE_DT = "FA Test Payee"
 ACCOUNT_DT = "FA Test Payee Account"
@@ -424,6 +434,75 @@ class TestMeta(SensitiveFieldsTestCase):
 		self.assertNotIn(IBAN_FIELD, frappe.as_json(payload["result"]))
 
 
+class TestTimeline(SensitiveFieldsTestCase):
+	"""A comment or an email can quote a held-back value. The timeline does not repeat it."""
+
+	def timeline(self) -> str:
+		payload = self.call(PAYEE_READER, "get_document_slice", {"name": PAYEE, "slice": "timeline"})
+		self.assertTrue(payload["ok"], payload["error"])
+		return frappe.as_json(payload["result"])
+
+	def assert_held_back(self, timeline: str) -> None:
+		self.assertNotIn(PHONE, timeline)
+		self.assertIn(RESTRICTED, timeline)
+		self.assertIn(EMAIL, timeline)
+		if _get_doc_masks():
+			# Before Frappe 16.50, get_doc masks the field for this user, so the
+			# timeline cannot know the value to hide.
+			return
+		self.assertNotIn(MOBILE, timeline)
+
+	def test_a_comment_quoting_a_held_back_value_shows_restricted(self):
+		make_comment(PAYEE_DT, PAYEE, f"Call {PHONE} or {MOBILE}, or mail {EMAIL}.")
+
+		self.assert_held_back(self.timeline())
+
+	def test_an_email_quoting_a_held_back_value_shows_restricted(self):
+		frappe.get_doc(
+			{
+				"doctype": "Communication",
+				"communication_type": "Communication",
+				"communication_medium": "Email",
+				"sent_or_received": "Received",
+				"sender": EMAIL,
+				"subject": f"New number {PHONE}",
+				"content": f"Mobile {MOBILE}. Reply to {EMAIL}.",
+				"reference_doctype": PAYEE_DT,
+				"reference_name": PAYEE,
+			}
+		).insert(ignore_permissions=True)
+
+		self.assert_held_back(self.timeline())
+
+	def test_a_value_under_four_characters_or_a_select_value_is_not_scrubbed(self):
+		"""A short value or a fixed option would be replaced in every sentence that holds it."""
+		frappe.db.set_value(PAYEE_DT, PAYEE, {"phone": "123", "payee_type": "Contractor"})
+		_add_sensitive([(PAYEE_DT, "payee_type")])
+		make_comment(PAYEE_DT, PAYEE, "The Contractor called from extension 123.")
+
+		timeline = self.timeline()
+
+		self.assertIn("extension 123", timeline)
+		self.assertIn("The Contractor called", timeline)
+
+
+class TestToolDescriptions(AgentTestCase):
+	def test_the_read_tool_descriptions_name_the_agent_settings(self):
+		descriptions = {
+			tool["tool_name"]: tool["description"] for tool in READ_TOOLS + AGGREGATE_TOOLS + CONTEXT_TOOLS
+		}
+		expected = {
+			"search_documents": "held_back_by_agent_settings names the fields the agent settings hold back",
+			"aggregate_documents": "sees masked, or that the agent settings hold back are refused",
+			"get_doctype_meta": "Fields masked for the user or held back by the agent settings are left out",
+			"run_report": "restricted_fields and held_back_by_agent_settings name them",
+			"get_document_slice": "a value of the document's held-back fields shows as '<restricted>'",
+		}
+		for tool, sentence in expected.items():
+			with self.subTest(tool=tool):
+				self.assertIn(sentence, descriptions[tool])
+
+
 def _make_payee_report() -> None:
 	"""A query report on the payee, with a column joined from the account and a total row."""
 	columns = (
@@ -454,6 +533,12 @@ def _make_payee_report() -> None:
 			],
 		}
 	).insert(ignore_permissions=True)
+
+
+def _get_doc_masks() -> bool:
+	"""Whether this Frappe masks a masked field in get_doc for the reader."""
+	with as_user(PAYEE_READER):
+		return frappe.get_doc(PAYEE_DT, PAYEE).mobile_no != MOBILE
 
 
 def _add_sensitive(pairs: list) -> None:
@@ -505,6 +590,19 @@ def _ensure_payee_doctype() -> None:
 			{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
 			{"role": READER_ROLE, "read": 1, "report": 1},
 			{"role": UNMASKER_ROLE, "read": 1, "report": 1, "mask": 1},
+		],
+	)
+
+	# Added after the doctype was first made, so it comes as an append.
+	_append_fields(
+		PAYEE_DT,
+		[
+			{
+				"fieldname": "payee_type",
+				"fieldtype": "Select",
+				"label": "Payee Type",
+				"options": "\nSupplier\nContractor",
+			}
 		],
 	)
 

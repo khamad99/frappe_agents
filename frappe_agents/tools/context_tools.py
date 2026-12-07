@@ -80,7 +80,8 @@ TOOLS: list[dict[str, Any]] = [
 		"description": (
 			"Read one part of a document after get_document_context said it is worth "
 			"reading. Slices: 'fields' (all readable fields), 'child_table' (needs table), "
-			"'timeline' (comments and emails), 'versions' (what changed, by whom), "
+			"'timeline' (comments and emails; a value of the document's held-back fields shows "
+			"as '<restricted>' in their text), 'versions' (what changed, by whom), "
 			"'links' (documents linked to this one; direction up, down or all), "
 			"'attachments' (file metadata only, never file content). "
 			"The links slice covers the doctypes your access rules grant you and no "
