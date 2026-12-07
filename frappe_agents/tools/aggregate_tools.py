@@ -7,8 +7,8 @@ permission, then `frappe.get_list` — and adds Frappe's own Report View gate,
 `report` permission, because grouped totals are what Report View is for.
 
 A total cannot carry a `<restricted>` mark the way a list cell can, so a field
-the user may not read, or sees masked, is refused outright wherever it appears:
-in a metric, in a group, or in a filter.
+the user may not read, sees masked, or that the agent settings hold back is
+refused outright wherever it appears: in a metric, in a group, or in a filter.
 
 `get_list` applies query conditions but never the per-row `has_permission`
 hooks. On a doctype that registers one, an SQL `GROUP BY` would count rows the
@@ -31,6 +31,7 @@ from frappe.utils import cint, flt, getdate
 from frappe_agents.context.slices import (
 	has_row_permission_hook,
 	may_read,
+	settings_refusal,
 	status_word,
 	withheld_fieldnames,
 )
@@ -183,7 +184,8 @@ class _FieldCheck:
 	def require_shown(self, fieldname: str, use: str) -> None:
 		if fieldname in self.withheld:
 			raise ToolDenied(
-				f"{fieldname} on {self.meta.name} is masked or sensitive, so you cannot {use} on it."
+				settings_refusal(self.meta.name, fieldname, f"{use} on it")
+				or f"{fieldname} on {self.meta.name} is masked or sensitive, so you cannot {use} on it."
 			)
 
 	def readable(self, fieldname: str) -> bool:
@@ -514,8 +516,9 @@ TOOLS = [
 			"rows from search_documents: a search returns at most one page, so its sum is wrong "
 			"whenever there are more rows. Group a date by period with 'posting_date:month' "
 			"(day, month, quarter, year). Only rows the user may read are counted. Fields the user "
-			"may not read, or sees masked, are refused. Cancelled documents are left out unless you "
-			"pass include_cancelled. Money in more than one currency comes back split by currency; "
+			"may not read, sees masked, or that the agent settings hold back are refused. Cancelled "
+			"documents are left out unless you pass include_cancelled. Money in more than one "
+			"currency comes back split by currency; "
 			"read 'notes'. 'overall' is the total across every group, not only the ones returned. "
 			"Pass 'chart' to show the groups as a chart under your answer; the chart is drawn from "
 			"these totals, so do not repeat every number of it in your text."

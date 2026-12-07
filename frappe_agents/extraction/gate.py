@@ -67,6 +67,13 @@ def sensitive_fieldnames(doctype: str) -> set[str]:
 	return {row.fieldname for row in rows if row.get("document_type") == doctype and row.get("fieldname")}
 
 
+def every_sensitive_fieldname() -> set[str]:
+	"""Fieldnames named in any Sensitive Fields row, whatever its doctype. A report column
+	does not say which doctype it comes from, so a report holds back each of them."""
+	settings = frappe.get_cached_doc("Agent Settings")
+	return {row.fieldname for row in settings.get("sensitive_fields") or [] if row.get("fieldname")}
+
+
 def withhold(spec: dict, values: dict, links: dict | None = None) -> tuple[dict, dict]:
 	"""Split extracted values into what may be written and what must be confirmed.
 

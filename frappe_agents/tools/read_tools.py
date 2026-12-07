@@ -31,12 +31,15 @@ from frappe_agents.access.grants import (
 )
 from frappe_agents.context.slices import (
 	has_row_permission_hook,
+	held_by_settings,
 	may_read,
+	settings_refusal,
 	status_word,
 	withheld_fieldnames,
 	workflow_state_docfield,
 )
 from frappe_agents.documents import reader
+from frappe_agents.extraction.gate import every_sensitive_fieldname
 from frappe_agents.tools.base import (
 	CAPABILITY_READ,
 	ToolDenied,
@@ -123,6 +126,7 @@ def search_documents(payload: dict) -> dict:
 		"doctype": doctype,
 		"fields": [field for field in fields if field != "docstatus"] + ["status_word"] + list(restricted),
 		"restricted_fields": restricted,
+		"held_back_by_agent_settings": held_by_settings(doctype, restricted),
 		"rows": rows,
 		"count": len(rows),
 		"limit": limit,
@@ -139,11 +143,13 @@ def get_doctype_meta(payload: dict) -> dict:
 
 	meta = frappe.get_meta(doctype)
 	allowed_levels = meta.get_permlevel_access("read")
+	# A masked or sensitive field is not named at all: its name alone says what is held back.
+	withheld = withheld_fieldnames(meta)
 
 	fields = []
 	restricted = []
 	for df in meta.fields:
-		if df.fieldtype in no_value_fields:
+		if df.fieldtype in no_value_fields or df.fieldname in withheld:
 			continue
 		if cint(df.permlevel) not in allowed_levels:
 			restricted.append(df.fieldname)
@@ -212,15 +218,62 @@ def run_report(payload: dict) -> dict:
 	result = response.get("result") or []
 	total_rows = len(result)
 	truncated = total_rows > MAX_REPORT_ROWS
+	columns = response.get("columns") or []
+	rows = result[:MAX_REPORT_ROWS]
+	restricted, held_back = _hold_back_report_columns(report, columns, rows)
 
 	return {
 		"report": report_name,
-		"columns": response.get("columns") or [],
-		"rows": result[:MAX_REPORT_ROWS],
+		"columns": columns,
+		"rows": rows,
+		"restricted_fields": restricted,
+		"held_back_by_agent_settings": held_back,
 		"total_rows": total_rows,
 		"truncated": truncated,
 		"_docs_touched": f"Report: {report_name}",
 	}
+
+
+def _hold_back_report_columns(report: Any, columns: list, rows: list) -> tuple[list[str], list[str]]:
+	"""Show '<restricted>' in every row of a held-back column. Return those fieldnames,
+	and the ones Sensitive Fields holds back.
+
+	A column is held back when its field is masked for the user on the report's
+	doctype, or when any Sensitive Fields row names its fieldname. A row is a dict
+	keyed by fieldname, except the total row, which is a list in column order. A
+	script report's dict row can carry keys that are not columns; a held-back one
+	with a value is held back too.
+	"""
+	from frappe.desk.query_report import get_column_as_dict
+
+	sensitive = every_sensitive_fieldname()
+	withheld = set(sensitive)
+	if report.ref_doctype:
+		withheld |= withheld_fieldnames(frappe.get_meta(report.ref_doctype))
+
+	restricted: list[str] = []
+	for index, column in enumerate(columns):
+		fieldname = get_column_as_dict(column).get("fieldname")
+		if fieldname not in withheld:
+			continue
+		if fieldname not in restricted:
+			restricted.append(fieldname)
+		for position, row in enumerate(rows):
+			if isinstance(row, dict):
+				row[fieldname] = RESTRICTED
+			elif isinstance(row, list | tuple) and index < len(row):
+				row = rows[position] = list(row)
+				row[index] = RESTRICTED
+
+	for row in rows:
+		if not isinstance(row, dict):
+			continue
+		for key, value in row.items():
+			if key in withheld and value not in (None, "", RESTRICTED):
+				row[key] = RESTRICTED
+				if key not in restricted:
+					restricted.append(key)
+	return restricted, [fieldname for fieldname in restricted if fieldname in sensitive]
 
 
 def read_document(payload: dict) -> dict:
@@ -382,7 +435,10 @@ def _resolve_filters(meta: Any, filters: Any, allowed_levels: list) -> dict:
 				)
 			)
 		if cint(df.permlevel) not in allowed_levels or fieldname in withheld:
-			raise ToolDenied(f"You are not allowed to filter {meta.name} on {fieldname}.")
+			raise ToolDenied(
+				settings_refusal(meta.name, fieldname, "filter on it")
+				or f"You are not allowed to filter {meta.name} on {fieldname}."
+			)
 	return filters
 
 
@@ -425,7 +481,10 @@ def _resolve_order_by(meta: Any, order_by: Any, allowed_levels: list) -> str:
 				)
 			)
 		if cint(df.permlevel) not in allowed_levels or fieldname in withheld_fieldnames(meta):
-			raise ToolDenied(f"You are not allowed to order {meta.name} by {fieldname}.")
+			raise ToolDenied(
+				settings_refusal(meta.name, fieldname, "order by it")
+				or f"You are not allowed to order {meta.name} by {fieldname}."
+			)
 
 	return f"{fieldname} {direction}"
 
@@ -470,8 +529,10 @@ TOOLS = [
 		"capability": CAPABILITY_READ,
 		"description": (
 			"List documents of one doctype. Returns only rows and fields the current user "
-			"is allowed to read; fields above the user's permission level come back as "
-			"'<restricted>'. Every row carries status_word (DRAFT, SUBMITTED or CANCELLED). "
+			"is allowed to read. A field above the user's permission level, masked for the "
+			"user, or held back by the agent settings (Sensitive Fields) comes back as "
+			"'<restricted>'; held_back_by_agent_settings names the fields the agent settings "
+			"hold back. Every row carries status_word (DRAFT, SUBMITTED or CANCELLED). "
 			"Cancelled documents are left out unless you pass include_cancelled: a cancelled "
 			"document was undone, and answering from one states a number that stopped being true."
 		),
@@ -515,8 +576,9 @@ TOOLS = [
 		"capability": CAPABILITY_READ,
 		"description": (
 			"Describe a doctype's fields — fieldname, label, fieldtype, options, required — "
-			"so you can build a correct search. Fields the user may not read are listed by "
-			"name under restricted_fields."
+			"so you can build a correct search. Fields above the user's permission level are "
+			"listed by name under restricted_fields. Fields masked for the user or held back by "
+			"the agent settings are left out."
 		),
 		"args_schema": {
 			"type": "object",
@@ -532,7 +594,9 @@ TOOLS = [
 		"capability": CAPABILITY_READ,
 		"description": (
 			"Run a saved Frappe report as the current user and return its columns and rows. "
-			f"Rows are capped at {MAX_REPORT_ROWS}; check 'truncated' and 'total_rows'."
+			"A column whose field is masked for the user or held back by the agent settings "
+			"shows '<restricted>' in every row; restricted_fields and held_back_by_agent_settings "
+			f"name them. Rows are capped at {MAX_REPORT_ROWS}; check 'truncated' and 'total_rows'."
 		),
 		"args_schema": {
 			"type": "object",

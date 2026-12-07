@@ -62,6 +62,14 @@ MAX_ATTACHMENTS = 50
 MAX_TEXT_CHARS = 2_000
 MAX_VALUE_CHARS = 200
 COUNT_CAP = 100
+# A held-back value shorter than this is not hidden in timeline text: it would
+# replace the same few characters in every sentence that holds them.
+MIN_SCRUBBED_CHARS = 4
+# Fixed options, not personal data. "Maintenance" would be hidden everywhere.
+# A Check value is under the length limit anyway; it is named here to be plain.
+UNSCRUBBED_FIELDTYPES = ("Select", "Check")
+# A refusal for a sensitive field says who holds it back, as the results do.
+SETTINGS_REFUSAL = "The agent settings hold back {0} on {1}, so you cannot {2}."
 
 COMMUNICATION_FIELDS = (
 	"name",
@@ -143,6 +151,7 @@ def _slice_fields(doctype: str, name: str, params: dict) -> dict:
 	return {
 		"fields": values,
 		"restricted_fields": restricted,
+		"held_back_by_agent_settings": held_by_settings(doctype, restricted),
 		"child_tables": [df.fieldname for df in meta.get_table_fields()],
 	}
 
@@ -186,22 +195,33 @@ def _slice_child_table(doctype: str, name: str, params: dict) -> dict:
 		"returned": len(projected),
 		"truncated": len(rows) > len(projected),
 		"restricted_fields": restricted,
+		"held_back_by_agent_settings": held_by_settings(df.options, restricted),
 	}
 
 
 def _slice_timeline(doctype: str, name: str, params: dict) -> dict:
 	limit = _limit(params.get("limit"), MAX_TIMELINE)
-	entries = _comments(doctype, name, limit) + _communications(doctype, name, limit)
+	held_back = _held_back_values(doctype, name)
+	# The fields whose values the text quoted, so the model can say who held them back.
+	hidden: list[str] = []
+	entries = _comments(doctype, name, limit, held_back, hidden) + _communications(
+		doctype, name, limit, held_back, hidden
+	)
 	entries.sort(key=lambda entry: str(entry.get("when") or ""), reverse=True)
 	entries = entries[:limit]
-	return {"entries": entries, "count": len(entries), "limit": limit}
+	return {
+		"entries": entries,
+		"count": len(entries),
+		"limit": limit,
+		"held_back_by_agent_settings": held_by_settings(doctype, hidden),
+	}
 
 
 def _slice_versions(doctype: str, name: str, params: dict) -> dict:
 	meta = frappe.get_meta(doctype)
 	if not cint(getattr(meta, "track_changes", 0)):
 		# No track_changes means no Version row can exist. Do not query.
-		return {"tracked": False, "versions": [], "count": 0}
+		return {"tracked": False, "versions": [], "count": 0, "held_back_by_agent_settings": []}
 
 	limit = _limit(params.get("limit"), MAX_VERSIONS)
 	rows = frappe.get_all(  # focal-doc-gated: see AGENTS.md ORM rule
@@ -212,7 +232,13 @@ def _slice_versions(doctype: str, name: str, params: dict) -> dict:
 		limit=limit,
 	)
 	versions = [_version_entry(meta, row, doctype, name) for row in rows]
-	return {"tracked": True, "versions": versions, "count": len(versions)}
+	changed = [change["field"] for version in versions for change in version.get("changes", [])]
+	return {
+		"tracked": True,
+		"versions": versions,
+		"count": len(versions),
+		"held_back_by_agent_settings": held_by_settings(doctype, list(dict.fromkeys(changed))),
+	}
 
 
 def _slice_links(doctype: str, name: str, params: dict) -> dict:
@@ -285,7 +311,58 @@ _HANDLERS = {
 }
 
 
-def _comments(doctype: str, name: str, limit: int) -> list[dict]:
+def _held_back_values(doctype: str, name: str) -> list[tuple[str, str]]:
+	"""The values of the document's held-back fields, longest first, each with its fieldname.
+
+	A comment or an email can quote a value the fields slice holds back, a phone
+	number or a TRN. `get_doc` does not mask from v16.50 on, so the real values are
+	compared. Before that it masks, and a masked field's value is not known here.
+	"""
+	meta = frappe.get_meta(doctype)
+	allowed = meta.get_permlevel_access("read")
+	withheld = withheld_fieldnames(meta)
+	held = [
+		df
+		for df in meta.fields
+		if df.fieldtype not in no_value_fields
+		and df.fieldtype not in table_fields
+		and df.fieldtype not in UNSCRUBBED_FIELDTYPES
+		and (cint(df.permlevel) not in allowed or df.fieldname in withheld)
+	]
+	if not held:
+		# Most timelines hold nothing back: do not load the document for them.
+		return []
+
+	doc = frappe.get_doc(doctype, name)
+	values: dict[str, str] = {}
+	for df in held:
+		value = doc.get(df.fieldname)
+		texts = {str(value or "").strip()}
+		if isinstance(value, float) and value.is_integer():
+			# An amount reads 12500.0, and a comment writes 12500.
+			texts.add(str(int(value)))
+		for text in texts:
+			if len(text) >= MIN_SCRUBBED_CHARS:
+				values.setdefault(text, df.fieldname)
+	return sorted(values.items(), key=lambda item: len(item[0]), reverse=True)
+
+
+def _scrub(text: Any, held_back: list[tuple[str, str]], hidden: list[str]) -> Any:
+	"""Each held-back value in a timeline text, replaced. Exact text only. The
+	fieldname of each value found goes in `hidden`."""
+	if not text:
+		return text
+	for value, fieldname in held_back:
+		if value in text:
+			text = text.replace(value, RESTRICTED)
+			if fieldname not in hidden:
+				hidden.append(fieldname)
+	return text
+
+
+def _comments(
+	doctype: str, name: str, limit: int, held_back: list[tuple[str, str]], hidden: list[str]
+) -> list[dict]:
 	rows = frappe.get_all(  # focal-doc-gated: see AGENTS.md ORM rule
 		"Comment",
 		fields=["name", "creation", "content", "owner", "comment_type"],
@@ -303,13 +380,18 @@ def _comments(doctype: str, name: str, limit: int) -> list[dict]:
 			"id": row.get("name"),
 			"when": row.get("creation"),
 			"by": row.get("owner"),
-			"content": wrap(_truncate(row.get("content"), MAX_TEXT_CHARS), f"Comment {row.get('name')}"),
+			"content": wrap(
+				_truncate(_scrub(row.get("content"), held_back, hidden), MAX_TEXT_CHARS),
+				f"Comment {row.get('name')}",
+			),
 		}
 		for row in rows
 	]
 
 
-def _communications(doctype: str, name: str, limit: int) -> list[dict]:
+def _communications(
+	doctype: str, name: str, limit: int, held_back: list[tuple[str, str]], hidden: list[str]
+) -> list[dict]:
 	# Communication attaches two ways: reference_doctype/reference_name, and the
 	# timeline_links child table. Query both and union, or half the thread is missing.
 	rows = frappe.get_all(  # focal-doc-gated: see AGENTS.md ORM rule
@@ -343,7 +425,7 @@ def _communications(doctype: str, name: str, limit: int) -> list[dict]:
 	for row in rows:
 		subject = (row.get("subject") or "").strip()
 		body = row.get("content") or ""
-		text = f"{subject}\n\n{body}" if subject else body
+		text = _scrub(f"{subject}\n\n{body}" if subject else body, held_back, hidden)
 		entries.append(
 			{
 				"type": "communication",
@@ -870,6 +952,20 @@ def field_value(df: Any, value: Any, source: str, text_chars: int = MAX_TEXT_CHA
 	if is_untrusted_fieldtype(df.fieldtype):
 		return wrap(_truncate(value, text_chars), f"{source} {df.fieldname}")
 	return value
+
+
+def held_by_settings(doctype: str, fieldnames: list[str]) -> list[str]:
+	"""The fieldnames of this list that Agent Settings → Sensitive Fields holds back,
+	in their order, so the model can say who held the value back."""
+	sensitive = sensitive_fieldnames(doctype)
+	return [fieldname for fieldname in fieldnames if fieldname in sensitive]
+
+
+def settings_refusal(doctype: str, fieldname: str, use: str) -> str | None:
+	"""The refusal for a field Sensitive Fields holds back, or None for any other field."""
+	if fieldname not in sensitive_fieldnames(doctype):
+		return None
+	return SETTINGS_REFUSAL.format(fieldname, doctype, use)
 
 
 def withheld_fieldnames(meta: Any) -> set[str]:
