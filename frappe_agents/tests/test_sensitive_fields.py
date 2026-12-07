@@ -275,6 +275,26 @@ class TestSlices(SensitiveFieldsTestCase):
 		changes = [change for version in versions for change in version.get("changes", [])]
 		self.assertEqual(changes, [{"field": "phone", "from": RESTRICTED, "to": RESTRICTED}])
 
+	def test_the_versions_slice_names_a_sensitive_field(self):
+		frappe.db.set_value("DocType", PAYEE_DT, "track_changes", 1)
+		frappe.clear_cache(doctype=PAYEE_DT)
+		self.addCleanup(frappe.clear_cache, doctype=PAYEE_DT)
+		self.addCleanup(frappe.db.rollback)
+		changed = [["phone", PHONE, "+971500005678"], ["email_id", EMAIL, "new@example.com"]]
+		frappe.get_doc(
+			{
+				"doctype": "Version",
+				"ref_doctype": PAYEE_DT,
+				"docname": PAYEE,
+				"data": json.dumps({"changed": changed}),
+			}
+		).insert(ignore_permissions=True)
+
+		with as_user(PAYEE_UNMASKER):
+			result = get_slice(PAYEE_DT, PAYEE, "versions")
+
+		self.assertEqual(result["held_back_by_agent_settings"], ["phone"])
+
 
 class TestChildRows(SensitiveFieldsTestCase):
 	def test_a_child_field_is_hidden_by_its_child_doctypes_row(self):
@@ -473,10 +493,13 @@ class TestMeta(SensitiveFieldsTestCase):
 class TestTimeline(SensitiveFieldsTestCase):
 	"""A comment or an email can quote a held-back value. The timeline does not repeat it."""
 
-	def timeline(self) -> str:
+	def timeline_result(self) -> dict:
 		payload = self.call(PAYEE_READER, "get_document_slice", {"name": PAYEE, "slice": "timeline"})
 		self.assertTrue(payload["ok"], payload["error"])
-		return frappe.as_json(payload["result"])
+		return payload["result"]
+
+	def timeline(self) -> str:
+		return frappe.as_json(self.timeline_result())
 
 	def assert_held_back(self, timeline: str) -> None:
 		self.assertNotIn(PHONE, timeline)
@@ -509,6 +532,14 @@ class TestTimeline(SensitiveFieldsTestCase):
 		).insert(ignore_permissions=True)
 
 		self.assert_held_back(self.timeline())
+
+	def test_the_timeline_names_the_sensitive_fields_it_hid(self):
+		"""The masked mobile number is hidden too, but the user's permissions hold it back."""
+		make_comment(PAYEE_DT, PAYEE, "Nothing held back here.")
+		self.assertEqual(self.timeline_result()["held_back_by_agent_settings"], [])
+
+		make_comment(PAYEE_DT, PAYEE, f"Call {PHONE} or {MOBILE}, or mail {EMAIL}.")
+		self.assertEqual(self.timeline_result()["held_back_by_agent_settings"], ["phone"])
 
 	def test_a_value_under_four_characters_or_a_select_value_is_not_scrubbed(self):
 		"""A short value or a fixed option would be replaced in every sentence that holds it."""

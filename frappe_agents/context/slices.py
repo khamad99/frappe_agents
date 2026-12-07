@@ -202,17 +202,26 @@ def _slice_child_table(doctype: str, name: str, params: dict) -> dict:
 def _slice_timeline(doctype: str, name: str, params: dict) -> dict:
 	limit = _limit(params.get("limit"), MAX_TIMELINE)
 	held_back = _held_back_values(doctype, name)
-	entries = _comments(doctype, name, limit, held_back) + _communications(doctype, name, limit, held_back)
+	# The fields whose values the text quoted, so the model can say who held them back.
+	hidden: list[str] = []
+	entries = _comments(doctype, name, limit, held_back, hidden) + _communications(
+		doctype, name, limit, held_back, hidden
+	)
 	entries.sort(key=lambda entry: str(entry.get("when") or ""), reverse=True)
 	entries = entries[:limit]
-	return {"entries": entries, "count": len(entries), "limit": limit}
+	return {
+		"entries": entries,
+		"count": len(entries),
+		"limit": limit,
+		"held_back_by_agent_settings": held_by_settings(doctype, hidden),
+	}
 
 
 def _slice_versions(doctype: str, name: str, params: dict) -> dict:
 	meta = frappe.get_meta(doctype)
 	if not cint(getattr(meta, "track_changes", 0)):
 		# No track_changes means no Version row can exist. Do not query.
-		return {"tracked": False, "versions": [], "count": 0}
+		return {"tracked": False, "versions": [], "count": 0, "held_back_by_agent_settings": []}
 
 	limit = _limit(params.get("limit"), MAX_VERSIONS)
 	rows = frappe.get_all(  # focal-doc-gated: see AGENTS.md ORM rule
@@ -223,7 +232,13 @@ def _slice_versions(doctype: str, name: str, params: dict) -> dict:
 		limit=limit,
 	)
 	versions = [_version_entry(meta, row, doctype, name) for row in rows]
-	return {"tracked": True, "versions": versions, "count": len(versions)}
+	changed = [change["field"] for version in versions for change in version.get("changes", [])]
+	return {
+		"tracked": True,
+		"versions": versions,
+		"count": len(versions),
+		"held_back_by_agent_settings": held_by_settings(doctype, list(dict.fromkeys(changed))),
+	}
 
 
 def _slice_links(doctype: str, name: str, params: dict) -> dict:
@@ -296,8 +311,8 @@ _HANDLERS = {
 }
 
 
-def _held_back_values(doctype: str, name: str) -> list[str]:
-	"""The values of the document's held-back fields, longest first.
+def _held_back_values(doctype: str, name: str) -> list[tuple[str, str]]:
+	"""The values of the document's held-back fields, longest first, each with its fieldname.
 
 	A comment or an email can quote a value the fields slice holds back, a phone
 	number or a TRN. `get_doc` does not mask from v16.50 on, so the real values are
@@ -319,27 +334,35 @@ def _held_back_values(doctype: str, name: str) -> list[str]:
 		return []
 
 	doc = frappe.get_doc(doctype, name)
-	values: set[str] = set()
+	values: dict[str, str] = {}
 	for df in held:
 		value = doc.get(df.fieldname)
 		texts = {str(value or "").strip()}
 		if isinstance(value, float) and value.is_integer():
 			# An amount reads 12500.0, and a comment writes 12500.
 			texts.add(str(int(value)))
-		values |= {text for text in texts if len(text) >= MIN_SCRUBBED_CHARS}
-	return sorted(values, key=len, reverse=True)
+		for text in texts:
+			if len(text) >= MIN_SCRUBBED_CHARS:
+				values.setdefault(text, df.fieldname)
+	return sorted(values.items(), key=lambda item: len(item[0]), reverse=True)
 
 
-def _scrub(text: Any, held_back: list[str]) -> Any:
-	"""Each held-back value in a timeline text, replaced. Exact text only."""
+def _scrub(text: Any, held_back: list[tuple[str, str]], hidden: list[str]) -> Any:
+	"""Each held-back value in a timeline text, replaced. Exact text only. The
+	fieldname of each value found goes in `hidden`."""
 	if not text:
 		return text
-	for value in held_back:
-		text = text.replace(value, RESTRICTED)
+	for value, fieldname in held_back:
+		if value in text:
+			text = text.replace(value, RESTRICTED)
+			if fieldname not in hidden:
+				hidden.append(fieldname)
 	return text
 
 
-def _comments(doctype: str, name: str, limit: int, held_back: list[str]) -> list[dict]:
+def _comments(
+	doctype: str, name: str, limit: int, held_back: list[tuple[str, str]], hidden: list[str]
+) -> list[dict]:
 	rows = frappe.get_all(  # focal-doc-gated: see AGENTS.md ORM rule
 		"Comment",
 		fields=["name", "creation", "content", "owner", "comment_type"],
@@ -358,14 +381,17 @@ def _comments(doctype: str, name: str, limit: int, held_back: list[str]) -> list
 			"when": row.get("creation"),
 			"by": row.get("owner"),
 			"content": wrap(
-				_truncate(_scrub(row.get("content"), held_back), MAX_TEXT_CHARS), f"Comment {row.get('name')}"
+				_truncate(_scrub(row.get("content"), held_back, hidden), MAX_TEXT_CHARS),
+				f"Comment {row.get('name')}",
 			),
 		}
 		for row in rows
 	]
 
 
-def _communications(doctype: str, name: str, limit: int, held_back: list[str]) -> list[dict]:
+def _communications(
+	doctype: str, name: str, limit: int, held_back: list[tuple[str, str]], hidden: list[str]
+) -> list[dict]:
 	# Communication attaches two ways: reference_doctype/reference_name, and the
 	# timeline_links child table. Query both and union, or half the thread is missing.
 	rows = frappe.get_all(  # focal-doc-gated: see AGENTS.md ORM rule
@@ -399,7 +425,7 @@ def _communications(doctype: str, name: str, limit: int, held_back: list[str]) -
 	for row in rows:
 		subject = (row.get("subject") or "").strip()
 		body = row.get("content") or ""
-		text = _scrub(f"{subject}\n\n{body}" if subject else body, held_back)
+		text = _scrub(f"{subject}\n\n{body}" if subject else body, held_back, hidden)
 		entries.append(
 			{
 				"type": "communication",
