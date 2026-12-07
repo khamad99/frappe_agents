@@ -521,6 +521,16 @@ class TestTimeline(SensitiveFieldsTestCase):
 		self.assertIn("extension 123", timeline)
 		self.assertIn("The Contractor called", timeline)
 
+	def test_a_whole_number_amount_is_hidden_without_its_decimals(self):
+		"""A Currency value reads 12500.0. A comment writes 12500."""
+		frappe.db.set_value(PAYEE_DT, PAYEE, "balance", 12500)
+		make_comment(PAYEE_DT, PAYEE, "The balance is 12500 AED.")
+
+		timeline = self.timeline()
+
+		self.assertNotIn("12500", timeline)
+		self.assertIn(f"The balance is {RESTRICTED} AED.", timeline)
+
 	def test_a_value_above_the_users_permlevel_is_hidden_in_the_timeline(self):
 		"""The order's internal rate is at permlevel 1. One user reads it, the other does not."""
 		make_comment(ORDER_DT, ORDER_LIVE, f"We agreed {ORDER_RATE} with the vendor.")

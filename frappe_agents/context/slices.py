@@ -66,6 +66,7 @@ COUNT_CAP = 100
 # replace the same few characters in every sentence that holds them.
 MIN_SCRUBBED_CHARS = 4
 # Fixed options, not personal data. "Maintenance" would be hidden everywhere.
+# A Check value is under the length limit anyway; it is named here to be plain.
 UNSCRUBBED_FIELDTYPES = ("Select", "Check")
 # A refusal for a sensitive field says who holds it back, as the results do.
 SETTINGS_REFUSAL = "The agent settings hold back {0} on {1}, so you cannot {2}."
@@ -315,9 +316,12 @@ def _held_back_values(doctype: str, name: str) -> list[str]:
 			continue
 		if cint(df.permlevel) in allowed and df.fieldname not in withheld:
 			continue
-		text = str(doc.get(df.fieldname) or "").strip()
-		if len(text) >= MIN_SCRUBBED_CHARS:
-			values.add(text)
+		value = doc.get(df.fieldname)
+		texts = {str(value or "").strip()}
+		if isinstance(value, float) and value.is_integer():
+			# An amount reads 12500.0, and a comment writes 12500.
+			texts.add(str(int(value)))
+		values |= {text for text in texts if len(text) >= MIN_SCRUBBED_CHARS}
 	return sorted(values, key=len, reverse=True)
 
 

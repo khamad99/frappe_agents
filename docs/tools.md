@@ -72,6 +72,7 @@ The timeline slice shows `<restricted>` in place of each value of the
 document's held-back fields in comment and email text: fields above the user's
 permlevel, masked or sensitive, with a value of 4 characters or more, not Select
 or Check. It matches the exact text only, so a number written with spaces stays.
+A whole-number amount also matches without its decimals: 12500 for 12500.0.
 On Frappe before v16.50 the document read masks a masked field, so its value is
 not hidden in the timeline.
 
