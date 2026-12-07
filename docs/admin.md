@@ -33,7 +33,7 @@ Publishing on save is what crosses that gap. See
 | **Default Daily Token Budget** | empty | Fallback budget for an agent that sets none |
 | **Action Expiry Days** | 7 | How long a proposal waits for a decision |
 | **Suppress On Import** | on | Skip agent triggers during data import and migration |
-| **Sensitive Fields** | empty | Fields extraction may never write on its own, and that search, totals and document reads hold back for every user |
+| **Sensitive Fields** | empty | Fields extraction may never write on its own, and that search, totals, reports and document reads hold back for every user |
 | **Max Extraction Pages** | 20 | Longer PDFs are refused |
 | **Max Extraction File MB** | 10 | Larger files are refused |
 | **PDF Parser Engine** | native | How a PDF reaches the model |
@@ -46,7 +46,8 @@ site with bank or payment details, set it first. See
 
 It also hides those fields from the agent's search, totals and document reads,
 for every user, also one who reads the field in the Desk. For a field on a child
-table, name the child table's own doctype in the row, not the parent. See
+table, name the child table's own doctype in the row, not the parent. A report
+column is held back when its fieldname is in any row, whatever the doctype. See
 [Tools](tools.md#read).
 
 ## The audit trail

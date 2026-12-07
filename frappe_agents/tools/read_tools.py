@@ -38,6 +38,7 @@ from frappe_agents.context.slices import (
 	workflow_state_docfield,
 )
 from frappe_agents.documents import reader
+from frappe_agents.extraction.gate import every_sensitive_fieldname
 from frappe_agents.tools.base import (
 	CAPABILITY_READ,
 	ToolDenied,
@@ -214,15 +215,51 @@ def run_report(payload: dict) -> dict:
 	result = response.get("result") or []
 	total_rows = len(result)
 	truncated = total_rows > MAX_REPORT_ROWS
+	columns = response.get("columns") or []
+	rows = result[:MAX_REPORT_ROWS]
+	restricted = _hold_back_report_columns(report, columns, rows)
 
 	return {
 		"report": report_name,
-		"columns": response.get("columns") or [],
-		"rows": result[:MAX_REPORT_ROWS],
+		"columns": columns,
+		"rows": rows,
+		"restricted_fields": restricted,
+		"held_back_by_agent_settings": [
+			fieldname for fieldname in restricted if fieldname in every_sensitive_fieldname()
+		],
 		"total_rows": total_rows,
 		"truncated": truncated,
 		"_docs_touched": f"Report: {report_name}",
 	}
+
+
+def _hold_back_report_columns(report: Any, columns: list, rows: list) -> list[str]:
+	"""Show '<restricted>' in every row of a held-back column, and return those fieldnames.
+
+	A column is held back when its field is masked for the user on the report's
+	doctype, or when any Sensitive Fields row names its fieldname. A row is a dict
+	keyed by fieldname, except the total row, which is a list in column order.
+	"""
+	from frappe.desk.query_report import get_column_as_dict
+
+	withheld = every_sensitive_fieldname()
+	if report.ref_doctype:
+		withheld |= withheld_fieldnames(frappe.get_meta(report.ref_doctype))
+
+	restricted: list[str] = []
+	for index, column in enumerate(columns):
+		fieldname = get_column_as_dict(column).get("fieldname")
+		if fieldname not in withheld:
+			continue
+		if fieldname not in restricted:
+			restricted.append(fieldname)
+		for position, row in enumerate(rows):
+			if isinstance(row, dict):
+				row[fieldname] = RESTRICTED
+			elif isinstance(row, list | tuple) and index < len(row):
+				row = rows[position] = list(row)
+				row[index] = RESTRICTED
+	return restricted
 
 
 def read_document(payload: dict) -> dict:
@@ -536,7 +573,9 @@ TOOLS = [
 		"capability": CAPABILITY_READ,
 		"description": (
 			"Run a saved Frappe report as the current user and return its columns and rows. "
-			f"Rows are capped at {MAX_REPORT_ROWS}; check 'truncated' and 'total_rows'."
+			"A column whose field is masked for the user or held back by the agent settings "
+			"shows '<restricted>' in every row; restricted_fields and held_back_by_agent_settings "
+			f"name them. Rows are capped at {MAX_REPORT_ROWS}; check 'truncated' and 'total_rows'."
 		),
 		"args_schema": {
 			"type": "object",

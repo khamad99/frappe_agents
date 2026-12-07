@@ -56,6 +56,7 @@ SENSITIVE = ("phone", "balance")
 ACCOUNT = "FA Account Probe"
 HOLDER = "FA Holder Probe"
 BATCH = "FA Batch Probe"
+REPORT = "FA Test Payee Register"
 
 
 class SensitiveFieldsTestCase(AgentTestCase):
@@ -327,6 +328,109 @@ class TestLinks(SensitiveFieldsTestCase):
 		linked = self.links(PAYEE_DT, PAYEE, "down")
 		self.assertIn(ACCOUNT, linked)
 		self.assertNotIn(HOLDER, linked)
+
+
+class TestReport(SensitiveFieldsTestCase):
+	"""A report column does not say which doctype it comes from, so its fieldname decides."""
+
+	def setUp(self) -> None:
+		super().setUp()
+		_make_payee_report()
+		frappe.get_doc(
+			{"doctype": ACCOUNT_DT, "account_label": ACCOUNT, "holder_name": HOLDER, "payee": PAYEE}
+		).insert(ignore_permissions=True)
+		self.agent = make_matrix_agent(
+			[rule(PAYEE_DT, can_read=1), rule(REPORT, target_type="Report", can_read=1)], autonomy="Suggest"
+		)
+
+	def report(self, user: str) -> dict:
+		payload, _ = call_tool(user, "run_report", {"report_name": REPORT}, self.agent.name)
+		self.assertTrue(payload["ok"], payload["error"])
+		return payload["result"]
+
+	def payee_row(self, result: dict) -> dict:
+		return next(row for row in result["rows"] if isinstance(row, dict) and row.get("name") == PAYEE)
+
+	def total_row(self, result: dict) -> list:
+		return next(row for row in result["rows"] if isinstance(row, list | tuple))
+
+	def column_index(self, result: dict, fieldname: str) -> int:
+		return [column["fieldname"] for column in result["columns"]].index(fieldname)
+
+	def test_a_report_column_of_a_sensitive_field_is_restricted(self):
+		result = self.report(PAYEE_READER)
+
+		row = self.payee_row(result)
+		self.assertEqual(row["phone"], RESTRICTED)
+		self.assertEqual(row["balance"], RESTRICTED)
+		# The total row sums the sensitive balance, so it is held back there too.
+		total = self.total_row(result)
+		self.assertEqual(total[self.column_index(result, "balance")], RESTRICTED)
+		self.assertEqual(total[self.column_index(result, "phone")], RESTRICTED)
+		self.assertIn("phone", result["restricted_fields"])
+		self.assertIn("balance", result["restricted_fields"])
+		self.assertEqual(result["held_back_by_agent_settings"], ["phone", "balance"])
+		self.assertNotIn(PHONE, frappe.as_json(result))
+
+	def test_a_report_column_of_a_masked_field_is_restricted(self):
+		result = self.report(PAYEE_READER)
+
+		self.assertEqual(self.payee_row(result)["mobile_no"], RESTRICTED)
+		self.assertIn("mobile_no", result["restricted_fields"])
+		self.assertNotIn("mobile_no", result["held_back_by_agent_settings"])
+
+	def test_a_report_column_named_like_another_doctypes_sensitive_field_is_restricted(self):
+		"""holder_name comes from the account, through a join in a report on the payee."""
+		self.assertEqual(self.payee_row(self.report(PAYEE_READER))["holder_name"], HOLDER)
+
+		_add_sensitive([(ACCOUNT_DT, "holder_name")])
+
+		result = self.report(PAYEE_READER)
+		self.assertEqual(self.payee_row(result)["holder_name"], RESTRICTED)
+		self.assertIn("holder_name", result["restricted_fields"])
+		self.assertIn("holder_name", result["held_back_by_agent_settings"])
+
+	def test_a_plain_report_column_and_an_unmasked_column_stay_readable(self):
+		"""The control: a report that held back every column would pass the rest."""
+		reader = self.report(PAYEE_READER)
+		self.assertEqual(self.payee_row(reader)["email_id"], EMAIL)
+		self.assertNotIn("email_id", reader["restricted_fields"])
+
+		unmasker = self.report(PAYEE_UNMASKER)
+		self.assertEqual(self.payee_row(unmasker)["mobile_no"], MOBILE)
+		self.assertNotIn("mobile_no", unmasker["restricted_fields"])
+
+
+def _make_payee_report() -> None:
+	"""A query report on the payee, with a column joined from the account and a total row."""
+	columns = (
+		("name", "Name", "Link", PAYEE_DT),
+		("phone", "Phone", "Data", None),
+		("mobile_no", "Mobile No", "Data", None),
+		("email_id", "Email Id", "Data", None),
+		("balance", "Balance", "Currency", None),
+		("holder_name", "Holder Name", "Data", None),
+	)
+	frappe.get_doc(
+		{
+			"doctype": "Report",
+			"report_name": REPORT,
+			"ref_doctype": PAYEE_DT,
+			"report_type": "Query Report",
+			"module": "Custom",
+			"is_standard": "No",
+			"add_total_row": 1,
+			"query": (
+				"select p.name, p.phone, p.mobile_no, p.email_id, p.balance, a.holder_name "
+				f"from `tab{PAYEE_DT}` p left join `tab{ACCOUNT_DT}` a on a.payee = p.name "
+				"order by p.name"
+			),
+			"columns": [
+				{"fieldname": fieldname, "label": label, "fieldtype": fieldtype, "options": options}
+				for fieldname, label, fieldtype, options in columns
+			],
+		}
+	).insert(ignore_permissions=True)
 
 
 def _add_sensitive(pairs: list) -> None:

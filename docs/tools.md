@@ -65,8 +65,13 @@ in the Desk. `search_documents` refuses such a field in a filter or an order.
 and `<masked>` for a masked one, and list the sensitive ones in
 `held_back_by_agent_settings`. The links slice does not follow a held-back Link
 field, in either direction, and it leaves out a linked document's title when
-the title field is held back. `run_report` does not hold back a sensitive field.
-It returns the columns the report returns.
+the title field is held back.
+
+`run_report` shows `<restricted>` in every row of a column whose fieldname is
+masked for the user on the report's doctype, or is named in any Sensitive Fields
+row, whatever its doctype: a report column does not say which doctype it comes
+from. `restricted_fields` and `held_back_by_agent_settings` name those columns.
+A column renamed in the report's query is not caught.
 
 An unknown field name in `search_documents` or `aggregate_documents` gets a
 hint after the error: the nearest fields the running user may read, or why a
