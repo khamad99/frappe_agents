@@ -34,6 +34,7 @@ from frappe_agents.tests.fixtures import (
 	ORDER_DT,
 	ORDER_ITEM_DT,
 	ORDER_LIVE,
+	ORDER_RATE,
 	RESTRICTED_USER,
 	AgentTestCase,
 	_append_fields,
@@ -484,6 +485,19 @@ class TestTimeline(SensitiveFieldsTestCase):
 
 		self.assertIn("extension 123", timeline)
 		self.assertIn("The Contractor called", timeline)
+
+	def test_a_value_above_the_users_permlevel_is_hidden_in_the_timeline(self):
+		"""The order's internal rate is at permlevel 1. One user reads it, the other does not."""
+		make_comment(ORDER_DT, ORDER_LIVE, f"We agreed {ORDER_RATE} with the vendor.")
+
+		with as_user(RESTRICTED_USER):
+			hidden = frappe.as_json(get_slice(ORDER_DT, ORDER_LIVE, "timeline"))
+		with as_user(OPEN_USER):
+			shown = frappe.as_json(get_slice(ORDER_DT, ORDER_LIVE, "timeline"))
+
+		self.assertNotIn(ORDER_RATE, hidden)
+		self.assertIn(f"We agreed {RESTRICTED} with the vendor.", hidden)
+		self.assertIn(ORDER_RATE, shown)
 
 
 class TestToolDescriptions(AgentTestCase):
