@@ -142,11 +142,13 @@ def get_doctype_meta(payload: dict) -> dict:
 
 	meta = frappe.get_meta(doctype)
 	allowed_levels = meta.get_permlevel_access("read")
+	# A masked or sensitive field is not named at all: its name alone says what is held back.
+	withheld = withheld_fieldnames(meta)
 
 	fields = []
 	restricted = []
 	for df in meta.fields:
-		if df.fieldtype in no_value_fields:
+		if df.fieldtype in no_value_fields or df.fieldname in withheld:
 			continue
 		if cint(df.permlevel) not in allowed_levels:
 			restricted.append(df.fieldname)
@@ -556,8 +558,9 @@ TOOLS = [
 		"capability": CAPABILITY_READ,
 		"description": (
 			"Describe a doctype's fields — fieldname, label, fieldtype, options, required — "
-			"so you can build a correct search. Fields the user may not read are listed by "
-			"name under restricted_fields."
+			"so you can build a correct search. Fields above the user's permission level are "
+			"listed by name under restricted_fields. Fields masked for the user or held back by "
+			"the agent settings are left out."
 		),
 		"args_schema": {
 			"type": "object",

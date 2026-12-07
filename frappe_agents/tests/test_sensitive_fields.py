@@ -29,6 +29,7 @@ from frappe_agents.tests.fixtures import (
 	ORDER_DT,
 	ORDER_ITEM_DT,
 	ORDER_LIVE,
+	RESTRICTED_USER,
 	AgentTestCase,
 	_make_child_doctype,
 	_make_doctype,
@@ -399,6 +400,28 @@ class TestReport(SensitiveFieldsTestCase):
 		unmasker = self.report(PAYEE_UNMASKER)
 		self.assertEqual(self.payee_row(unmasker)["mobile_no"], MOBILE)
 		self.assertNotIn("mobile_no", unmasker["restricted_fields"])
+
+
+class TestMeta(SensitiveFieldsTestCase):
+	def test_the_meta_names_no_masked_or_sensitive_field(self):
+		payload = self.call(PAYEE_READER, "get_doctype_meta", {})
+		self.assertTrue(payload["ok"], payload["error"])
+		meta = payload["result"]
+
+		listed = [field["fieldname"] for field in meta["fields"]] + meta["restricted_fields"]
+		for fieldname in ("phone", "balance", "mobile_no"):
+			with self.subTest(fieldname=fieldname):
+				self.assertNotIn(fieldname, listed)
+		self.assertIn("email_id", [field["fieldname"] for field in meta["fields"]])
+
+	def test_the_meta_still_lists_a_field_above_the_permlevel(self):
+		agent = make_matrix_agent([rule(ORDER_DT, can_read=1)], autonomy="Suggest")
+		payload, _ = call_tool(RESTRICTED_USER, "get_doctype_meta", {"doctype": ORDER_DT}, agent.name)
+		self.assertTrue(payload["ok"], payload["error"])
+
+		self.assertIn("internal_rate", payload["result"]["restricted_fields"])
+		# The fixtures mark the order's IBAN sensitive, so it is not named at all.
+		self.assertNotIn(IBAN_FIELD, frappe.as_json(payload["result"]))
 
 
 def _make_payee_report() -> None:

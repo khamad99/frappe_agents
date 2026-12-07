@@ -71,7 +71,8 @@ the title field is held back.
 masked for the user on the report's doctype, or is named in any Sensitive Fields
 row, whatever its doctype: a report column does not say which doctype it comes
 from. `restricted_fields` and `held_back_by_agent_settings` name those columns.
-A column renamed in the report's query is not caught.
+A column renamed in the report's query is not caught. `get_doctype_meta` leaves
+masked and sensitive fields out.
 
 An unknown field name in `search_documents` or `aggregate_documents` gets a
 hint after the error: the nearest fields the running user may read, or why a
