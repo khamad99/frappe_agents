@@ -31,6 +31,7 @@ from frappe_agents.access.grants import (
 )
 from frappe_agents.context.slices import (
 	has_row_permission_hook,
+	held_by_settings,
 	may_read,
 	status_word,
 	withheld_fieldnames,
@@ -123,6 +124,7 @@ def search_documents(payload: dict) -> dict:
 		"doctype": doctype,
 		"fields": [field for field in fields if field != "docstatus"] + ["status_word"] + list(restricted),
 		"restricted_fields": restricted,
+		"held_back_by_agent_settings": held_by_settings(doctype, restricted),
 		"rows": rows,
 		"count": len(rows),
 		"limit": limit,
@@ -470,8 +472,10 @@ TOOLS = [
 		"capability": CAPABILITY_READ,
 		"description": (
 			"List documents of one doctype. Returns only rows and fields the current user "
-			"is allowed to read; fields above the user's permission level come back as "
-			"'<restricted>'. Every row carries status_word (DRAFT, SUBMITTED or CANCELLED). "
+			"is allowed to read. A field above the user's permission level, masked for the "
+			"user, or held back by the agent settings (Sensitive Fields) comes back as "
+			"'<restricted>'; held_back_by_agent_settings names the fields the agent settings "
+			"hold back. Every row carries status_word (DRAFT, SUBMITTED or CANCELLED). "
 			"Cancelled documents are left out unless you pass include_cancelled: a cancelled "
 			"document was undone, and answering from one states a number that stopped being true."
 		),

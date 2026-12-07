@@ -55,16 +55,18 @@ and the fields and links slices also give each document's `workflow_state`.
 `status_word` stays DRAFT, SUBMITTED or CANCELLED.
 
 `search_documents` returns `<restricted>` for a field the running user may not
-read, sees masked, or that is in **Agent Settings → Sensitive Fields**. A user
-who holds the **Mask** right at the field's permlevel gets the masked field's
-value, as in the Desk. A sensitive field is `<restricted>` for every user, also
-one who reads it in the Desk. `search_documents` refuses such a field in a
-filter or an order. `aggregate_documents` refuses it in a total, a group or a
-filter. `get_document_context` and the slices show `<restricted>` for a
-sensitive field and `<masked>` for a masked one. The links slice does not
-follow a held-back Link field, in either direction, and it leaves out a linked
-document's title when the title field is held back. `run_report` does not hold
-back a sensitive field. It returns the columns the report returns.
+read, sees masked, or that is in **Agent Settings → Sensitive Fields**, and
+lists the last kind in `held_back_by_agent_settings`. A user who holds the
+**Mask** right at the field's permlevel gets the masked field's value, as in the
+Desk. A sensitive field is `<restricted>` for every user, also one who reads it
+in the Desk. `search_documents` refuses such a field in a filter or an order.
+`aggregate_documents` refuses it in a total, a group or a filter.
+`get_document_context` and the slices show `<restricted>` for a sensitive field
+and `<masked>` for a masked one, and list the sensitive ones in
+`held_back_by_agent_settings`. The links slice does not follow a held-back Link
+field, in either direction, and it leaves out a linked document's title when
+the title field is held back. `run_report` does not hold back a sensitive field.
+It returns the columns the report returns.
 
 An unknown field name in `search_documents` or `aggregate_documents` gets a
 hint after the error: the nearest fields the running user may read, or why a

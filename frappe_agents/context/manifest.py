@@ -33,6 +33,7 @@ from frappe.utils import cint
 from frappe_agents.access.grants import VERB_READ
 from frappe_agents.context.slices import (
 	COUNT_CAP,
+	held_by_settings,
 	link_filters,
 	link_targets,
 	project_fields,
@@ -88,6 +89,9 @@ def _core(meta: Any, doc: Any, doctype: str, name: str) -> dict:
 	values["modified"] = doc.get("modified")
 	if restricted:
 		values["restricted_fields"] = restricted
+	held_back = held_by_settings(doctype, restricted)
+	if held_back:
+		values["held_back_by_agent_settings"] = held_back
 
 	if cint(meta.is_submittable):
 		if doc.get("amended_from"):

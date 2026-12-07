@@ -24,6 +24,7 @@ import frappe
 
 from frappe_agents.context.slices import MASKED, RESTRICTED, get_slice
 from frappe_agents.tests.fixtures import (
+	IBAN_FIELD,
 	OPEN_USER,
 	ORDER_DT,
 	ORDER_ITEM_DT,
@@ -103,6 +104,15 @@ class TestSearch(SensitiveFieldsTestCase):
 		default = self.search(PAYEE_READER)
 		self.assertEqual(default["rows"][0]["phone"], RESTRICTED)
 		self.assertIn("phone", default["restricted_fields"])
+
+	def test_search_names_the_fields_the_agent_settings_hold_back(self):
+		result = self.search(PAYEE_READER, fields=["name", "phone", "mobile_no", "email_id"])
+
+		self.assertEqual(result["rows"][0]["phone"], RESTRICTED)
+		self.assertEqual(result["rows"][0]["mobile_no"], RESTRICTED)
+		self.assertEqual(result["restricted_fields"], ["phone", "mobile_no"])
+		# mobile_no is masked for this user: the user's permissions hold it back.
+		self.assertEqual(result["held_back_by_agent_settings"], ["phone"])
 
 	def test_search_shows_restricted_for_a_masked_field(self):
 		result = self.search(PAYEE_READER, fields=["name", "mobile_no"])
@@ -205,6 +215,16 @@ class TestSlices(SensitiveFieldsTestCase):
 		self.assertEqual(context["result"]["doc"]["phone"], RESTRICTED)
 		self.assertIn("phone", context["result"]["doc"]["restricted_fields"])
 
+	def test_the_fields_slice_and_the_context_name_them_too(self):
+		payload = self.call(PAYEE_READER, "get_document_slice", {"name": PAYEE, "slice": "fields"})
+		self.assertTrue(payload["ok"], payload["error"])
+		self.assertEqual(payload["result"]["held_back_by_agent_settings"], ["phone", "balance"])
+
+		# The context shows the identifying fields only, and balance is not one of them.
+		context = self.call(PAYEE_READER, "get_document_context", {"name": PAYEE})
+		self.assertTrue(context["ok"], context["error"])
+		self.assertEqual(context["result"]["doc"]["held_back_by_agent_settings"], ["phone"])
+
 	def test_a_version_row_of_a_sensitive_field_is_withheld(self):
 		frappe.db.set_value("DocType", PAYEE_DT, "track_changes", 1)
 		frappe.clear_cache(doctype=PAYEE_DT)
@@ -236,6 +256,7 @@ class TestChildRows(SensitiveFieldsTestCase):
 
 		self.assertEqual(rows["rows"][0]["item"], RESTRICTED)
 		self.assertIn("item", rows["restricted_fields"])
+		self.assertEqual(sorted(rows["held_back_by_agent_settings"]), sorted(["item", IBAN_FIELD]))
 		self.assertNotIn("FA Widget", frappe.as_json(rows))
 
 

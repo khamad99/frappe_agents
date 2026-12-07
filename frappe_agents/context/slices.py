@@ -143,6 +143,7 @@ def _slice_fields(doctype: str, name: str, params: dict) -> dict:
 	return {
 		"fields": values,
 		"restricted_fields": restricted,
+		"held_back_by_agent_settings": held_by_settings(doctype, restricted),
 		"child_tables": [df.fieldname for df in meta.get_table_fields()],
 	}
 
@@ -186,6 +187,7 @@ def _slice_child_table(doctype: str, name: str, params: dict) -> dict:
 		"returned": len(projected),
 		"truncated": len(rows) > len(projected),
 		"restricted_fields": restricted,
+		"held_back_by_agent_settings": held_by_settings(df.options, restricted),
 	}
 
 
@@ -870,6 +872,13 @@ def field_value(df: Any, value: Any, source: str, text_chars: int = MAX_TEXT_CHA
 	if is_untrusted_fieldtype(df.fieldtype):
 		return wrap(_truncate(value, text_chars), f"{source} {df.fieldname}")
 	return value
+
+
+def held_by_settings(doctype: str, fieldnames: list[str]) -> list[str]:
+	"""The fieldnames of this list that Agent Settings → Sensitive Fields holds back,
+	in their order, so the model can say who held the value back."""
+	sensitive = sensitive_fieldnames(doctype)
+	return [fieldname for fieldname in fieldnames if fieldname in sensitive]
 
 
 def withheld_fieldnames(meta: Any) -> set[str]:
