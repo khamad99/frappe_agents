@@ -304,18 +304,23 @@ def _held_back_values(doctype: str, name: str) -> list[str]:
 	compared. Before that it masks, and a masked field's value is not known here.
 	"""
 	meta = frappe.get_meta(doctype)
-	doc = frappe.get_doc(doctype, name)
 	allowed = meta.get_permlevel_access("read")
 	withheld = withheld_fieldnames(meta)
+	held = [
+		df
+		for df in meta.fields
+		if df.fieldtype not in no_value_fields
+		and df.fieldtype not in table_fields
+		and df.fieldtype not in UNSCRUBBED_FIELDTYPES
+		and (cint(df.permlevel) not in allowed or df.fieldname in withheld)
+	]
+	if not held:
+		# Most timelines hold nothing back: do not load the document for them.
+		return []
 
+	doc = frappe.get_doc(doctype, name)
 	values: set[str] = set()
-	for df in meta.fields:
-		if df.fieldtype in no_value_fields or df.fieldtype in table_fields:
-			continue
-		if df.fieldtype in UNSCRUBBED_FIELDTYPES:
-			continue
-		if cint(df.permlevel) in allowed and df.fieldname not in withheld:
-			continue
+	for df in held:
 		value = doc.get(df.fieldname)
 		texts = {str(value or "").strip()}
 		if isinstance(value, float) and value.is_integer():
