@@ -219,32 +219,34 @@ def run_report(payload: dict) -> dict:
 	truncated = total_rows > MAX_REPORT_ROWS
 	columns = response.get("columns") or []
 	rows = result[:MAX_REPORT_ROWS]
-	restricted = _hold_back_report_columns(report, columns, rows)
+	restricted, held_back = _hold_back_report_columns(report, columns, rows)
 
 	return {
 		"report": report_name,
 		"columns": columns,
 		"rows": rows,
 		"restricted_fields": restricted,
-		"held_back_by_agent_settings": [
-			fieldname for fieldname in restricted if fieldname in every_sensitive_fieldname()
-		],
+		"held_back_by_agent_settings": held_back,
 		"total_rows": total_rows,
 		"truncated": truncated,
 		"_docs_touched": f"Report: {report_name}",
 	}
 
 
-def _hold_back_report_columns(report: Any, columns: list, rows: list) -> list[str]:
-	"""Show '<restricted>' in every row of a held-back column, and return those fieldnames.
+def _hold_back_report_columns(report: Any, columns: list, rows: list) -> tuple[list[str], list[str]]:
+	"""Show '<restricted>' in every row of a held-back column. Return those fieldnames,
+	and the ones Sensitive Fields holds back.
 
 	A column is held back when its field is masked for the user on the report's
 	doctype, or when any Sensitive Fields row names its fieldname. A row is a dict
-	keyed by fieldname, except the total row, which is a list in column order.
+	keyed by fieldname, except the total row, which is a list in column order. A
+	script report's dict row can carry keys that are not columns; a held-back one
+	with a value is held back too.
 	"""
 	from frappe.desk.query_report import get_column_as_dict
 
-	withheld = every_sensitive_fieldname()
+	sensitive = every_sensitive_fieldname()
+	withheld = set(sensitive)
 	if report.ref_doctype:
 		withheld |= withheld_fieldnames(frappe.get_meta(report.ref_doctype))
 
@@ -261,7 +263,16 @@ def _hold_back_report_columns(report: Any, columns: list, rows: list) -> list[st
 			elif isinstance(row, list | tuple) and index < len(row):
 				row = rows[position] = list(row)
 				row[index] = RESTRICTED
-	return restricted
+
+	for row in rows:
+		if not isinstance(row, dict):
+			continue
+		for key, value in row.items():
+			if key in withheld and value not in (None, "", RESTRICTED):
+				row[key] = RESTRICTED
+				if key not in restricted:
+					restricted.append(key)
+	return restricted, [fieldname for fieldname in restricted if fieldname in sensitive]
 
 
 def read_document(payload: dict) -> dict:

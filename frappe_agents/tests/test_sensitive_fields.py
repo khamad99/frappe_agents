@@ -24,8 +24,10 @@ held the value back.
 """
 
 import json
+from unittest.mock import patch
 
 import frappe
+from frappe.core.doctype.report.report import Report
 
 from frappe_agents.context.slices import MASKED, RESTRICTED, get_slice
 from frappe_agents.tests.fixtures import (
@@ -401,6 +403,24 @@ class TestReport(SensitiveFieldsTestCase):
 		self.assertEqual(self.payee_row(result)["holder_name"], RESTRICTED)
 		self.assertIn("holder_name", result["restricted_fields"])
 		self.assertIn("holder_name", result["held_back_by_agent_settings"])
+
+	def test_a_held_back_row_key_that_is_not_a_column_is_restricted(self):
+		"""A script report can return dict rows with more keys than columns."""
+		columns = [{"fieldname": "name", "label": "Name", "fieldtype": "Data"}]
+		rows = [{"name": PAYEE, "phone": PHONE, "email_id": EMAIL, "mobile_no": None}]
+		frappe.db.set_value("Report", REPORT, {"report_type": "Script Report", "query": None})
+
+		with patch.object(Report, "execute_script", return_value=(columns, rows)):
+			result = self.report(PAYEE_READER)
+
+		row = self.payee_row(result)
+		self.assertEqual(row["phone"], RESTRICTED)
+		self.assertEqual(row["email_id"], EMAIL)
+		self.assertIn("phone", result["restricted_fields"])
+		self.assertIn("phone", result["held_back_by_agent_settings"])
+		# An empty key tells nothing, so it is not named.
+		self.assertNotIn("mobile_no", result["restricted_fields"])
+		self.assertNotIn(PHONE, frappe.as_json(result))
 
 	def test_a_plain_report_column_and_an_unmasked_column_stay_readable(self):
 		"""The control: a report that held back every column would pass the rest."""
