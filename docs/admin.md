@@ -47,9 +47,10 @@ site with bank or payment details, set it first. See
 It also hides those fields from the agent's search, totals and document reads,
 for every user, also one who reads the field in the Desk. For a field on a child
 table, name the child table's own doctype in the row, not the parent. A report
-column is held back when its fieldname is in any row, whatever the doctype. A
-value of a sensitive field is also hidden where a comment or an email quotes it,
-so the agent can no longer quote it (for example a TRN). See
+column is held back when its fieldname is in any row, whatever the doctype. The
+timeline also hides a sensitive value, for example a TRN, where a comment or an
+email on the same document quotes it exactly. A comment on another document, an
+attached file, or the value written in another way still shows it. See
 [Tools](tools.md#read).
 
 ## The audit trail
