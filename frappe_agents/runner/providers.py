@@ -1154,7 +1154,8 @@ def _mark_cache_breakpoints(payload: dict) -> None:
 
 	Three of the four the API allows, on every request. `_anthropic_messages`
 	builds new dicts on every call, so a marker set here never stays in the run's
-	history: each step's payload carries exactly three.
+	history: each step's payload carries at most three, one per part. A request
+	with no tools or no system, or one that ends on a thinking block, carries fewer.
 	"""
 	if payload.get("tools"):
 		payload["tools"][-1]["cache_control"] = dict(CACHE_BREAKPOINT)
