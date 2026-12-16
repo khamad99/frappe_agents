@@ -78,6 +78,19 @@ TOOL_SCHEMAS = [
 	}
 ]
 
+# Two tools, for the tests that ask which one carries the cache marker.
+TWO_TOOL_SCHEMAS = [
+	*TOOL_SCHEMAS,
+	{
+		"name": "get_time",
+		"description": "Tell the time.",
+		"args_schema": {"type": "object", "properties": {}},
+	},
+]
+
+# A five-minute cache breakpoint, as the Anthropic API spells it.
+CACHE_MARK = {"type": "ephemeral"}
+
 # Every name a provider has used for "think harder about this". None of them
 # belongs in a body nobody asked to put them in.
 REASONING_KEYS = ("reasoning_effort", "reasoning", "reasoning_config", "thinking")
@@ -180,6 +193,11 @@ def of_type(chunks: list[dict], kind: str) -> list[dict]:
 
 def joined(chunks: list[dict], kind: str) -> str:
 	return "".join(chunk["text"] for chunk in of_type(chunks, kind))
+
+
+def cache_marks(payload: dict) -> int:
+	"""How many cache breakpoints a request body carries, wherever they are."""
+	return json.dumps(payload).count('"cache_control"')
 
 
 def chunk_types(chunks: list[dict]) -> list[str]:
@@ -486,7 +504,7 @@ class TestAnthropicStream(AgentTestCase):
 				self.assertEqual(of_type(chunks, "text_end")[0]["text"], "Three are open.")
 				self.assertEqual(
 					of_type(chunks, "usage")[-1],
-					{"type": "usage", "tokens_in": 120, "tokens_out": 42},
+					{"type": "usage", "tokens_in": 120, "tokens_out": 42, "cache_read": 0, "cache_write": 0},
 				)
 				self.assertEqual(chunks[-1], {"type": "message_end", "reason": "stop"})
 
@@ -519,7 +537,13 @@ class TestAnthropicStream(AgentTestCase):
 					self.assertEqual(joined(chunks, "text_delta"), "Three are open.")
 					self.assertEqual(
 						of_type(chunks, "usage")[-1],
-						{"type": "usage", "tokens_in": 120, "tokens_out": 42},
+						{
+							"type": "usage",
+							"tokens_in": 120,
+							"tokens_out": 42,
+							"cache_read": 0,
+							"cache_write": 0,
+						},
 					)
 					self.assertEqual(chunks[-1], {"type": "message_end", "reason": "stop"})
 
@@ -764,6 +788,48 @@ class TestAnthropicStream(AgentTestCase):
 		with self.assertRaises(ProviderError) as caught:
 			list(parse_anthropic_stream([body]))
 		self.assertIn("Overloaded", str(caught.exception))
+
+	# --- prompt cache ----------------------------------------------------------
+
+	def cached_stream(self, delta_usage: dict) -> bytes:
+		"""A step that read most of its prompt from the cache and wrote a little."""
+		start_usage = {
+			"input_tokens": 100,
+			"cache_read_input_tokens": 30000,
+			"cache_creation_input_tokens": 2000,
+			"output_tokens": 1,
+		}
+		return sse(
+			named_frame(
+				"message_start",
+				{"type": "message_start", "message": {"model": "claude-x", "usage": start_usage}},
+			),
+			named_frame(
+				"message_delta",
+				{"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": delta_usage},
+			),
+			named_frame("message_stop", {"type": "message_stop"}),
+		)
+
+	def test_the_usage_counts_cache_reads_and_writes_in_tokens_in(self):
+		"""Tokens in stays the whole input: the uncached part, the reads and the writes."""
+		chunks = list(parse_anthropic_stream([self.cached_stream({"output_tokens": 50})]))
+
+		self.assertEqual(
+			of_type(chunks, "usage")[-1],
+			{"type": "usage", "tokens_in": 32100, "tokens_out": 50, "cache_read": 30000, "cache_write": 2000},
+		)
+
+	def test_a_message_delta_with_input_tokens_only_keeps_the_cache_counts(self):
+		"""A later frame may repeat some fields and leave others out. Each keeps its last value."""
+		chunks = list(
+			parse_anthropic_stream([self.cached_stream({"input_tokens": 120, "output_tokens": 60})])
+		)
+
+		self.assertEqual(
+			of_type(chunks, "usage")[-1],
+			{"type": "usage", "tokens_in": 32120, "tokens_out": 60, "cache_read": 30000, "cache_write": 2000},
+		)
 
 
 class TestResponsesStream(AgentTestCase):
@@ -1434,8 +1500,90 @@ class TestStreamTransport(AgentTestCase):
 
 		payload = post.call_args.kwargs["json"]
 		self.assertTrue(payload["stream"])
-		self.assertEqual(payload["system"], "S")
+		self.assertEqual(payload["system"], [{"type": "text", "text": "S", "cache_control": CACHE_MARK}])
 		self.assertNotIn("stream_options", payload)
+
+	# --- prompt cache ----------------------------------------------------------
+
+	def anthropic_payload(self, messages: list[dict], tool_schemas: list[dict] | None = None) -> dict:
+		"""The Anthropic request body one step would send."""
+		body = sse(named_frame("message_stop", {"type": "message_stop"}))
+		with patch("frappe_agents.runner.providers.requests.post", return_value=FakeStream([body])) as post:
+			list(call_model_stream(PROFILE, messages, tool_schemas))
+		return post.call_args.kwargs["json"]
+
+	def test_the_anthropic_request_marks_the_tools_the_system_and_the_last_message(self):
+		"""Three cache breakpoints, on every step, however long the run grows."""
+		self.use_anthropic_provider()
+		messages = [
+			{"role": "system", "content": "S"},
+			*MESSAGES,
+			{"role": "assistant", "tool_calls": [{"id": "call_1", "name": "search_documents", "args": {}}]},
+			{"role": "tool", "tool_call_id": "call_1", "content": "[]"},
+		]
+
+		payload = self.anthropic_payload(messages, TWO_TOOL_SCHEMAS)
+
+		self.assertNotIn("cache_control", payload["tools"][0])
+		self.assertEqual(payload["tools"][-1]["cache_control"], CACHE_MARK)
+		self.assertEqual(payload["system"], [{"type": "text", "text": "S", "cache_control": CACHE_MARK}])
+		last_block = payload["messages"][-1]["content"][-1]
+		self.assertEqual(last_block["type"], "tool_result")
+		self.assertEqual(last_block["cache_control"], CACHE_MARK)
+		self.assertEqual(cache_marks(payload), 3)
+
+		# The next step, built from the same growing list. Step one's last block
+		# is no longer last, and the API allows four breakpoints, not one per step.
+		messages += [
+			{"role": "assistant", "tool_calls": [{"id": "call_2", "name": "get_time", "args": {}}]},
+			{"role": "tool", "tool_call_id": "call_2", "content": "noon"},
+		]
+		payload = self.anthropic_payload(messages, TWO_TOOL_SCHEMAS)
+
+		self.assertEqual(cache_marks(payload), 3)
+		self.assertNotIn("cache_control", payload["messages"][-3]["content"][-1])
+		self.assertEqual(payload["messages"][-1]["content"][-1]["tool_use_id"], "call_2")
+		self.assertEqual(payload["messages"][-1]["content"][-1]["cache_control"], CACHE_MARK)
+
+	def test_a_request_without_tools_or_system_marks_only_the_last_message(self):
+		self.use_anthropic_provider()
+
+		payload = self.anthropic_payload(MESSAGES)
+
+		self.assertNotIn("system", payload)
+		self.assertNotIn("tools", payload)
+		self.assertEqual(payload["messages"][-1]["content"][-1]["cache_control"], CACHE_MARK)
+		self.assertEqual(cache_marks(payload), 1)
+
+	def test_a_thinking_block_is_never_a_breakpoint(self):
+		"""The API refuses a cache marker on a thinking block."""
+		self.use_anthropic_provider()
+		messages = [
+			*MESSAGES,
+			{"role": "assistant", "thinking": [{"thinking": "Let me count.", "signature": "sig"}]},
+		]
+
+		payload = self.anthropic_payload(messages)
+
+		self.assertEqual(payload["messages"][-1]["content"][-1]["type"], "thinking")
+		self.assertEqual(cache_marks(payload), 0)
+
+	def test_the_openai_and_responses_requests_carry_no_cache_marker(self):
+		"""Only the Anthropic wire knows the marker. The other two stay as they were."""
+		messages = [{"role": "system", "content": "S"}, *MESSAGES]
+		for provider_type in ("OpenAI Compatible", "OpenAI Responses"):
+			with self.subTest(provider_type):
+				self.use_provider(provider_type)
+				with patch(
+					"frappe_agents.runner.providers.requests.post", return_value=FakeStream([])
+				) as post:
+					try:
+						list(call_model_stream(PROFILE, messages, TWO_TOOL_SCHEMAS))
+					except ProviderError:
+						# An empty body is not a whole answer on every wire. The
+						# request is what this test reads.
+						pass
+				self.assertNotIn("cache_control", json.dumps(post.call_args.kwargs["json"]))
 
 	def test_the_timeout_is_a_connect_and_an_idle_budget_not_a_total(self):
 		"""A streamed answer may take minutes. Only silence is a failure."""

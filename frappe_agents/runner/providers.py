@@ -37,7 +37,7 @@ vocabulary. Each chunk has a `type`:
 | `toolcall_start` | `index`, `id`, `name` | a tool call began. |
 | `toolcall_delta` | `index`, `text` | a raw fragment of its argument JSON. |
 | `toolcall_end` | `index`, `id`, `name`, `args`, `arguments` | the call, assembled. |
-| `usage` | `tokens_in`, `tokens_out` | totals so far. Absolute, not increments. |
+| `usage` | `tokens_in`, `tokens_out`, `cache_read`, `cache_write` | totals so far. Absolute, not increments. The two cache counts are Anthropic only, and part of `tokens_in`. |
 | `message_end` | `reason` | `stop`, `length` or `toolUse`. Always last, once. |
 
 `index` is the content index of the block inside the assistant message, counted
@@ -151,6 +151,15 @@ SSE_LINE_LIMIT = 1024 * 1024
 TOOL_ARGUMENTS_LIMIT = 256 * 1024
 
 ANTHROPIC_VERSION = "2023-06-01"
+# Prompt caching on the Anthropic wire. The tools, the system and the conversation so far are
+# the same at every step of a run, so each is a cache breakpoint: the tools last, the system
+# as one block, and the last block of the last message. "ephemeral" with no ttl is the
+# five-minute lifetime. A prefix under the model's minimum is simply not cached.
+CACHE_BREAKPOINT = {"type": "ephemeral"}
+# The API refuses a breakpoint on these.
+_NOT_A_BREAKPOINT = ("thinking", "redacted_thinking")
+# The three parts of an Anthropic call's input. Together they are the whole of it.
+_ANTHROPIC_INPUT = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 
@@ -1132,11 +1141,31 @@ def _stream_anthropic(
 		"anthropic-version": ANTHROPIC_VERSION,
 		"Content-Type": "application/json",
 	}
+	_mark_cache_breakpoints(payload)
 	with _open_stream(url, headers, payload, api_key, stream) as response:
 		stream.opened(response)
 		yield from _redacted_stream(
 			parse_anthropic_stream(_stream_bytes(response, url, api_key), model=profile.model_id), api_key
 		)
+
+
+def _mark_cache_breakpoints(payload: dict) -> None:
+	"""Mark the tools, the system and the last message block as cache breakpoints.
+
+	Three of the four the API allows, on every request. `_anthropic_messages`
+	builds new dicts on every call, so a marker set here never stays in the run's
+	history: each step's payload carries exactly three.
+	"""
+	if payload.get("tools"):
+		payload["tools"][-1]["cache_control"] = dict(CACHE_BREAKPOINT)
+	if payload.get("system"):
+		payload["system"] = [
+			{"type": "text", "text": payload["system"], "cache_control": dict(CACHE_BREAKPOINT)}
+		]
+	messages = payload.get("messages") or []
+	blocks = messages[-1].get("content") if messages else None
+	if blocks and blocks[-1].get("type") not in _NOT_A_BREAKPOINT:
+		blocks[-1]["cache_control"] = dict(CACHE_BREAKPOINT)
 
 
 def _stream_responses(
@@ -1400,8 +1429,7 @@ def parse_anthropic_stream(chunks: Iterable[bytes], model: str | None = None) ->
 
 	blocks = _Blocks()
 	stop_reason = None
-	tokens_in = 0
-	tokens_out = 0
+	seen: dict = {}
 
 	for event, data in _sse_events(chunks):
 		payload = _stream_json(data)
@@ -1412,9 +1440,7 @@ def parse_anthropic_stream(chunks: Iterable[bytes], model: str | None = None) ->
 		kind = payload.get("type") or event
 		if kind == "message_start":
 			usage = (payload.get("message") or {}).get("usage") or {}
-			tokens_in = cint(usage.get("input_tokens")) or tokens_in
-			tokens_out = cint(usage.get("output_tokens")) or tokens_out
-			yield {"type": "usage", "tokens_in": tokens_in, "tokens_out": tokens_out}
+			yield _anthropic_usage(usage, seen)
 
 		elif kind == "content_block_start":
 			yield from blocks.open_wire(payload.get("index"), payload.get("content_block") or {})
@@ -1429,15 +1455,28 @@ def parse_anthropic_stream(chunks: Iterable[bytes], model: str | None = None) ->
 			stop_reason = (payload.get("delta") or {}).get("stop_reason") or stop_reason
 			usage = payload.get("usage") or {}
 			if usage:
-				tokens_in = cint(usage.get("input_tokens")) or tokens_in
-				tokens_out = cint(usage.get("output_tokens")) or tokens_out
-				yield {"type": "usage", "tokens_in": tokens_in, "tokens_out": tokens_out}
+				yield _anthropic_usage(usage, seen)
 
 		elif kind == "message_stop":
 			break
 
 	yield from blocks.close()
 	yield {"type": "message_end", "reason": _anthropic_reason(stop_reason, blocks.saw_tool_calls)}
+
+
+def _anthropic_usage(usage: dict, seen: dict) -> dict:
+	"""The usage chunk for this call so far. Each field keeps its last reported value, because
+	a message_delta may repeat some fields and leave others out. tokens_in is the whole
+	input: the tokens after the last breakpoint, the cache reads and the cache writes."""
+	for key in (*_ANTHROPIC_INPUT, "output_tokens"):
+		seen[key] = cint(usage.get(key)) or seen.get(key, 0)
+	return {
+		"type": "usage",
+		"tokens_in": sum(seen[key] for key in _ANTHROPIC_INPUT),
+		"tokens_out": seen["output_tokens"],
+		"cache_read": seen["cache_read_input_tokens"],
+		"cache_write": seen["cache_creation_input_tokens"],
+	}
 
 
 def parse_responses_stream(chunks: Iterable[bytes], model: str | None = None) -> Iterator[dict]:
