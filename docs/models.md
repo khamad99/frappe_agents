@@ -105,13 +105,8 @@ prices are per million tokens, so the cost of a run is this sum divided by
 
 Some models have a lower read price. The provider's price list names it.
 
-The upgrade that adds the two fields changes the Agent Run table. A worker that
-runs the new code before the migrate fails every run. Upgrade in this order:
-
-1. Stop the worker.
-2. Pull the new code.
-3. Run `bench --site yoursite migrate`.
-4. Start the worker.
+The upgrade that adds the two fields needs every bench worker stopped. See
+[Upgrading](admin.md#upgrading).
 
 ### Allowed Roles
 
