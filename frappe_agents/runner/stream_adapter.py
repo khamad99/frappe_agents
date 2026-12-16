@@ -95,6 +95,9 @@ class ModelProfileProvider:
 		self.profile = profile
 		self.tokens_in = 0
 		self.tokens_out = 0
+		# Parts of tokens_in: what the prompt cache served, and what it stored.
+		self.cache_read = 0
+		self.cache_write = 0
 
 	async def stream_response(
 		self,
@@ -116,6 +119,8 @@ class ModelProfileProvider:
 		answer = _Assembly(model)
 		counted_in = 0
 		counted_out = 0
+		counted_read = 0
+		counted_write = 0
 		finished = False
 		released = False
 
@@ -165,7 +170,10 @@ class ModelProfileProvider:
 					answer.count(chunk)
 					self.tokens_in += answer.tokens_in - counted_in
 					self.tokens_out += answer.tokens_out - counted_out
+					self.cache_read += answer.cache_read - counted_read
+					self.cache_write += answer.cache_write - counted_write
 					counted_in, counted_out = answer.tokens_in, answer.tokens_out
+					counted_read, counted_write = answer.cache_read, answer.cache_write
 					continue
 
 				if kind == "message_end":
@@ -201,6 +209,8 @@ class _Assembly:
 		self.order: list[int] = []
 		self.tokens_in = 0
 		self.tokens_out = 0
+		self.cache_read = 0
+		self.cache_write = 0
 
 	def translate(self, chunk: dict) -> Iterator[AssistantMessageEvent]:
 		"""One normalized chunk as the harness event for it."""
@@ -257,6 +267,8 @@ class _Assembly:
 		"""This call's token totals, as the stream last reported them."""
 		self.tokens_in = cint(chunk.get("tokens_in"))
 		self.tokens_out = cint(chunk.get("tokens_out"))
+		self.cache_read = cint(chunk.get("cache_read"))
+		self.cache_write = cint(chunk.get("cache_write"))
 
 	def partial(self) -> AssistantMessage:
 		"""The message as it stands, blocks and all — including empty ones."""
@@ -304,6 +316,8 @@ class _Assembly:
 		return Usage(
 			input=self.tokens_in,
 			output=self.tokens_out,
+			cache_read=self.cache_read,
+			cache_write=self.cache_write,
 			total_tokens=self.tokens_in + self.tokens_out,
 		)
 

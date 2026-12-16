@@ -59,7 +59,7 @@ Four record types make up the trail.
 
 | Record | Holds |
 |---|---|
-| **Agent Run** | One run: who it acted as, the model, status, tokens, steps |
+| **Agent Run** | One run: who it acted as, the model, status, tokens (with the cache reads and writes), steps |
 | **Agent Tool Call** | One tool call: arguments, outcome, result summary, duration, error |
 | **Agent Action** | One proposal and its decision |
 | **Document Extraction** | One file read, and what was held back |
@@ -142,6 +142,16 @@ Agents made before access rules existed keep working. The upgrade writes rules
 for the agents whose reach it can state exactly, and names the ones it could
 not. Give those rules by hand — until you do, they still reach everything their
 user can. See [What an agent may reach](access.md).
+
+When an upgrade adds a field that a run writes (for example Cache Read Tokens and
+Cache Write Tokens on Agent Run), a worker that runs the new code before the
+migrate fails every run. Upgrade in this order:
+
+1. Stop every bench worker, the agents worker included. With no agents worker
+   running, agent runs go to the long queue, so the long worker must stop too.
+2. Pull the new code.
+3. Run `bench --site yoursite migrate`.
+4. Restart the bench.
 
 ## Turning it off
 

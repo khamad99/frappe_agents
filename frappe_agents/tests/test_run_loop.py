@@ -16,6 +16,7 @@ from unittest.mock import patch
 import frappe
 
 from frappe_agents.runner.providers import ProviderError
+from frappe_agents.runner.run import execute_run
 from frappe_agents.tests.fixtures import (
 	AGENT,
 	DRAFT_USER,
@@ -235,3 +236,84 @@ class TestRunLoop(AgentTestCase):
 		self.assertEqual(len(calls), 1)
 		self.assertEqual(calls[0].outcome, "Denied")
 		self.assertEqual(frappe.db.count(ORDER_DT), before)
+
+
+def cached_usage(tokens_in: int, tokens_out: int, cache_read: int, cache_write: int) -> dict:
+	"""A usage chunk from a step that read from and wrote to the prompt cache."""
+	return {
+		"type": "usage",
+		"tokens_in": tokens_in,
+		"tokens_out": tokens_out,
+		"cache_read": cache_read,
+		"cache_write": cache_write,
+	}
+
+
+class TestRunCacheTokens(AgentTestCase):
+	"""The prompt cache counts reach the Agent Run, beside the token totals.
+
+	The real adapter runs here: only the model stream is scripted, so the counts
+	go the whole way from the usage chunk to the stored row.
+	"""
+
+	def run_with_stream(self, run_name: str, chunks) -> None:
+		with patch("frappe_agents.runner.stream_adapter.call_model_stream", return_value=chunks):
+			execute_run(run_name)
+
+	def cache_counts(self, run_name: str) -> dict:
+		return frappe.db.get_value(
+			"Agent Run",
+			run_name,
+			["status", "tokens_in", "tokens_out", "cache_read_tokens", "cache_write_tokens"],
+			as_dict=True,
+		)
+
+	def test_the_agent_run_records_the_cache_tokens(self):
+		run = make_run(effective_user=RESTRICTED_USER)
+		chunks = [
+			{"type": "message_start", "model": "fa-test-model"},
+			cached_usage(32100, 1, 30000, 2000),
+			{"type": "text_start", "index": 0},
+			{"type": "text_delta", "index": 0, "text": "Nothing is open."},
+			{"type": "text_end", "index": 0, "text": "Nothing is open."},
+			cached_usage(32100, 50, 30000, 2000),
+			{"type": "message_end", "reason": "stop"},
+		]
+
+		self.run_with_stream(run.name, iter(chunks))
+
+		values = self.cache_counts(run.name)
+		self.assertEqual(values.status, "Completed")
+		# Tokens In stays the whole input; the cache counts are parts of it.
+		self.assertEqual(values.tokens_in, 32100)
+		self.assertEqual(values.tokens_out, 50)
+		self.assertEqual(values.cache_read_tokens, 30000)
+		self.assertEqual(values.cache_write_tokens, 2000)
+
+	def test_a_failed_stream_after_message_start_keeps_its_cache_tokens(self):
+		"""The call was billed once the usage arrived, so the failed run keeps it."""
+		run = make_run(effective_user=RESTRICTED_USER)
+
+		def breaks_after_usage():
+			yield {"type": "message_start", "model": "fa-test-model"}
+			yield cached_usage(32100, 1, 30000, 2000)
+			raise ProviderError("Model stream from http://localhost:1 broke.")
+
+		self.run_with_stream(run.name, breaks_after_usage())
+
+		values = self.cache_counts(run.name)
+		self.assertEqual(values.status, "Failed")
+		self.assertEqual(values.tokens_in, 32100)
+		self.assertEqual(values.cache_read_tokens, 30000)
+		self.assertEqual(values.cache_write_tokens, 2000)
+
+	def test_the_agent_run_cache_fields_have_no_permlevel(self):
+		"""Whoever reads Tokens In reads the cache counts: the same field shape."""
+		meta = frappe.get_meta("Agent Run")
+		for fieldname in ("cache_read_tokens", "cache_write_tokens"):
+			with self.subTest(fieldname):
+				field = meta.get_field(fieldname)
+				self.assertIsNotNone(field)
+				self.assertEqual(field.fieldtype, "Int")
+				self.assertEqual(field.default, "0")
+				self.assertEqual(field.permlevel, 0)

@@ -106,3 +106,35 @@ class TestStartRun(AgentTestCase):
 			with self.assertRaises(frappe.ValidationError):
 				start_run(agent=AGENT, message="   ")
 			enqueue.assert_not_called()
+
+	def test_the_daily_budget_counts_the_total_input(self):
+		"""Tokens In holds the whole input, cache reads and writes included. The
+		budget sums it once, so a cached run counts the same as before."""
+		name = self.make_agent("Budget Agent", daily_token_budget=32150)
+		run = frappe.get_doc(
+			{
+				"doctype": "Agent Run",
+				"agent": name,
+				"effective_user": RESTRICTED_USER,
+				"run_as_mode": "Session User",
+				"surface": "Desk Chat",
+				"status": "Completed",
+				"input_message": "How many tickets are open?",
+				"tokens_in": 32100,
+				"tokens_out": 50,
+				"cache_read_tokens": 30000,
+				"cache_write_tokens": 2000,
+			}
+		)
+		run.insert(ignore_permissions=True)
+
+		with as_user(RESTRICTED_USER), patch("frappe.enqueue") as enqueue:
+			with self.assertRaises(frappe.ValidationError) as caught:
+				start_run(agent=name, message="One more, please")
+			enqueue.assert_not_called()
+		self.assertIn("32150 of 32150", str(caught.exception))
+
+		frappe.db.set_value("Agent", name, "daily_token_budget", 32151)
+		frappe.clear_document_cache("Agent", name)
+		with as_user(RESTRICTED_USER), patch("frappe.enqueue"):
+			self.assertTrue(start_run(agent=name, message="One more, please")["run"])
