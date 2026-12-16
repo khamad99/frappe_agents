@@ -516,6 +516,34 @@ class TestStreamAdapter(AgentTestCase):
 		self.assertEqual(self.provider.tokens_out, 40)
 		self.assertEqual(events[-1].message.usage.total_tokens, 160)
 
+	def test_the_run_counts_cache_reads_and_writes_across_steps(self):
+		"""Cache counts are call totals too: the run adds each call once, never twice."""
+
+		def cached(tokens_in: int, tokens_out: int, cache_read: int, cache_write: int) -> dict:
+			return {**usage(tokens_in, tokens_out), "cache_read": cache_read, "cache_write": cache_write}
+
+		events, _ = self.ask(
+			[
+				[opened(), cached(2100, 1, 0, 2000), *said("Looking."), cached(2100, 40, 0, 2000), ended()],
+				[
+					opened(),
+					cached(32100, 1, 30000, 2000),
+					*said("Done."),
+					cached(32100, 50, 30000, 2000),
+					ended(),
+				],
+			]
+		)
+
+		self.assertEqual(self.provider.tokens_in, 34200)
+		self.assertEqual(self.provider.tokens_out, 90)
+		self.assertEqual(self.provider.cache_read, 30000)
+		self.assertEqual(self.provider.cache_write, 4000)
+		# Each answer carries its own call's counts.
+		self.assertEqual(events[1][-1].message.usage.input, 32100)
+		self.assertEqual(events[1][-1].message.usage.cache_read, 30000)
+		self.assertEqual(events[1][-1].message.usage.cache_write, 2000)
+
 	def test_a_stream_that_reports_no_usage_counts_as_nothing(self):
 		self.ask([opened(), *said("Done.", pieces=1), ended()])
 

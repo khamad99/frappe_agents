@@ -561,6 +561,9 @@ class FakeProvider:
 		self.calls: list[dict] = []
 		self.tokens_in = 0
 		self.tokens_out = 0
+		# The runner reads these too. A scripted model never uses the prompt cache.
+		self.cache_read = 0
+		self.cache_write = 0
 
 	@property
 	def call_count(self) -> int:

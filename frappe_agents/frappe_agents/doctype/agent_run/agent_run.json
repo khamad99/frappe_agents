@@ -26,6 +26,8 @@
   "ended_at",
   "tokens_in",
   "tokens_out",
+  "cache_read_tokens",
+  "cache_write_tokens",
   "steps_taken",
   "history_truncated",
   "event_log"
@@ -149,6 +151,20 @@
   },
   {
    "default": "0",
+   "description": "Input tokens read from the prompt cache. Part of Tokens In.",
+   "fieldname": "cache_read_tokens",
+   "fieldtype": "Int",
+   "label": "Cache Read Tokens"
+  },
+  {
+   "default": "0",
+   "description": "Input tokens written to the prompt cache. Part of Tokens In.",
+   "fieldname": "cache_write_tokens",
+   "fieldtype": "Int",
+   "label": "Cache Write Tokens"
+  },
+  {
+   "default": "0",
    "fieldname": "steps_taken",
    "fieldtype": "Int",
    "label": "Steps Taken"
@@ -172,7 +188,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-08-13 18:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Frappe Agents",
  "name": "Agent Run",

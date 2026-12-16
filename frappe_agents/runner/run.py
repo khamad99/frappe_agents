@@ -336,6 +336,8 @@ def _execute(run: Any) -> None:
 			{
 				"tokens_in": provider.tokens_in,
 				"tokens_out": provider.tokens_out,
+				"cache_read_tokens": provider.cache_read,
+				"cache_write_tokens": provider.cache_write,
 				"steps_taken": events.steps,
 			},
 		)
