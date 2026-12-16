@@ -80,6 +80,39 @@ have fails at the moment somebody uses it. See
 **Cost Input Per Million** and **Cost Output Per Million** are what you pay.
 They are what makes a token budget mean money rather than an abstract number.
 
+### Prompt caching
+
+A profile on an **Anthropic** provider caches the prompt for 5 minutes: the
+tools, the system prompt and the conversation so far. Every step of a run sends
+the same prompt again with a little more at the end, so the later steps read most
+of it from the cache. The other provider types send the prompt as before.
+
+**Tokens In** on an Agent Run is still the whole input. Two more fields show
+parts of it: **Cache Read Tokens** came from the cache, and **Cache Write Tokens**
+went into it. The daily token budget counts Tokens In, so a token read from the
+cache counts in full, as before.
+
+A cache write costs 1.25 times the input price, and a cache read 0.1 times. The
+prices are per million tokens, so the cost of a run is this sum divided by
+1,000,000:
+
+```
+(Tokens In − Cache Read Tokens − Cache Write Tokens) × input price
++ Cache Write Tokens × 1.25 × input price
++ Cache Read Tokens × 0.1 × input price
++ Tokens Out × output price
+```
+
+Some models have a lower read price. The provider's price list names it.
+
+The upgrade that adds the two fields changes the Agent Run table. A worker that
+runs the new code before the migrate fails every run. Upgrade in this order:
+
+1. Stop the worker.
+2. Pull the new code.
+3. Run `bench --site yoursite migrate`.
+4. Start the worker.
+
 ### Allowed Roles
 
 Who may pick this profile. Empty means anyone who may use the agent.

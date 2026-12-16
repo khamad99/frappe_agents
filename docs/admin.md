@@ -59,7 +59,7 @@ Four record types make up the trail.
 
 | Record | Holds |
 |---|---|
-| **Agent Run** | One run: who it acted as, the model, status, tokens, steps |
+| **Agent Run** | One run: who it acted as, the model, status, tokens (with the cache reads and writes), steps |
 | **Agent Tool Call** | One tool call: arguments, outcome, result summary, duration, error |
 | **Agent Action** | One proposal and its decision |
 | **Document Extraction** | One file read, and what was held back |
