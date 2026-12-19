@@ -24,9 +24,12 @@ from frappe_agents.tests.fixtures import (
 	AGENT,
 	DRAFT_AGENT,
 	DRAFT_USER,
+	DRAFTER_ROLE,
+	READER_ROLE,
 	RESTRICTED_USER,
 	TICKET_ALPHA,
 	TICKET_DT,
+	VENDOR_ROLE,
 	AgentTestCase,
 	make_conversation,
 	make_pdf_attachment,
@@ -113,6 +116,12 @@ DRAFTER_LINE = (
 	"Any other name in a tool result is another person."
 )
 
+# CHANGED ON PURPOSE, 2026-12-19: the user line also names the roles of the
+# agent's Allowed Roles that the user holds, in the agent's list order, so the
+# model can say "you" for a step of one of them. No other role. An agent with no
+# Allowed Roles, or one whose roles the user holds none of, reads the line as before.
+ROLES_SENTENCE = "Of this agent's roles, this person holds: {roles}."
+
 SUGGEST_INSTRUCTIONS = "Answer questions about tickets."
 DRAFT_INSTRUCTIONS = "Draft orders and propose anything that needs a human."
 
@@ -155,6 +164,48 @@ class TestPromptParity(AgentTestCase):
 				self.assertTrue(prompt.startswith(f"{instructions}\n\n{line}\n\n"), prompt)
 				self.assertNotIn(user, prompt)
 				self.assertNotIn(user.split("@")[0], prompt)
+
+	def drafter_prompt(self, *roles: str) -> str:
+		"""The drafter's prompt on the draft agent, with these Allowed Roles in this order."""
+		agent = frappe.get_doc("Agent", DRAFT_AGENT)
+		agent.set("allowed_roles", [{"role": role} for role in roles])
+		return build_system_prompt(agent, make_run(effective_user=DRAFT_USER, agent=DRAFT_AGENT))
+
+	def test_the_prompt_names_the_users_roles_of_this_agent(self):
+		"""Right after the name. System Manager is on the list, but the drafter does not hold it."""
+		prompt = self.drafter_prompt(DRAFTER_ROLE, "System Manager", READER_ROLE)
+
+		roles = ROLES_SENTENCE.format(roles=f"{DRAFTER_ROLE}, {READER_ROLE}")
+		self.assertTrue(prompt.startswith(f"{DRAFT_INSTRUCTIONS}\n\n{DRAFTER_LINE} {roles}\n\n"), prompt)
+
+	def test_a_role_outside_the_list_or_not_held_is_not_named(self):
+		"""The drafter holds the vendor role too, and the agent does not list it."""
+		prompt = self.drafter_prompt(DRAFTER_ROLE, "System Manager")
+
+		self.assertIn(f"{DRAFTER_LINE} {ROLES_SENTENCE.format(roles=DRAFTER_ROLE)}", prompt)
+		self.assertNotIn(VENDOR_ROLE, prompt)
+		self.assertNotIn(READER_ROLE, prompt)
+		self.assertNotIn("System Manager", prompt)
+
+	def test_the_roles_follow_the_agents_list_order(self):
+		"""The agent's order, not the order the user was given the roles in."""
+		for roles, named in (
+			((DRAFTER_ROLE, READER_ROLE), f"{DRAFTER_ROLE}, {READER_ROLE}"),
+			((READER_ROLE, DRAFTER_ROLE), f"{READER_ROLE}, {DRAFTER_ROLE}"),
+		):
+			with self.subTest(roles=roles):
+				prompt = self.drafter_prompt(*roles)
+
+				self.assertIn(f"{DRAFTER_LINE} {ROLES_SENTENCE.format(roles=named)}\n\n", prompt)
+
+	def test_an_agent_with_no_allowed_roles_names_no_roles(self):
+		"""No list, or a list the user holds none of: the prompt is the one it always was."""
+		self.assertFalse(frappe.get_doc("Agent", DRAFT_AGENT).get("allowed_roles"))
+		expected = f"{DRAFT_INSTRUCTIONS}\n\n{DRAFTER_LINE}\n\n{TOOL_RULES}\n\n{DRAFT_RULES}"
+
+		for roles in ((), ("System Manager",)):
+			with self.subTest(roles=roles):
+				self.assertEqual(self.drafter_prompt(*roles), expected)
 
 	def test_a_focal_document_sits_between_the_instructions_and_the_rules(self):
 		run = make_run(
