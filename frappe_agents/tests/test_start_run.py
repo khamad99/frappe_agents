@@ -107,11 +107,10 @@ class TestStartRun(AgentTestCase):
 				start_run(agent=AGENT, message="   ")
 			enqueue.assert_not_called()
 
-	def test_the_daily_budget_counts_the_total_input(self):
-		"""Tokens In holds the whole input, cache reads and writes included. The
-		budget sums it once, so a cached run counts the same as before."""
-		name = self.make_agent("Budget Agent", daily_token_budget=32150)
-		run = frappe.get_doc(
+	def spend(self, budget: int, tokens_in: int, tokens_out: int, read: int = 0, written: int = 0) -> str:
+		"""An agent with this budget and one finished run today that spent these tokens."""
+		name = self.make_agent("Budget Agent", daily_token_budget=budget)
+		frappe.get_doc(
 			{
 				"doctype": "Agent Run",
 				"agent": name,
@@ -120,21 +119,45 @@ class TestStartRun(AgentTestCase):
 				"surface": "Desk Chat",
 				"status": "Completed",
 				"input_message": "How many tickets are open?",
-				"tokens_in": 32100,
-				"tokens_out": 50,
-				"cache_read_tokens": 30000,
-				"cache_write_tokens": 2000,
+				"tokens_in": tokens_in,
+				"tokens_out": tokens_out,
+				"cache_read_tokens": read,
+				"cache_write_tokens": written,
 			}
-		)
-		run.insert(ignore_permissions=True)
+		).insert(ignore_permissions=True)
+		return name
 
+	def assert_refused(self, name: str, used: int) -> None:
 		with as_user(RESTRICTED_USER), patch("frappe.enqueue") as enqueue:
 			with self.assertRaises(frappe.ValidationError) as caught:
 				start_run(agent=name, message="One more, please")
 			enqueue.assert_not_called()
-		self.assertIn("32150 of 32150", str(caught.exception))
+		self.assertIn(f"{used} of {used}", str(caught.exception))
 
-		frappe.db.set_value("Agent", name, "daily_token_budget", 32151)
+	def assert_starts_with_budget(self, name: str, budget: int) -> None:
+		frappe.db.set_value("Agent", name, "daily_token_budget", budget)
 		frappe.clear_document_cache("Agent", name)
 		with as_user(RESTRICTED_USER), patch("frappe.enqueue"):
 			self.assertTrue(start_run(agent=name, message="One more, please")["run"])
+
+	def test_the_daily_budget_weighs_cache_reads_and_writes(self):
+		"""A token read from the cache counts 0.1, one written to it 1.25, every other
+		token 1. 32,100 in with 30,000 read and 2,000 written, and 50 out:
+		32,100 - 27,000 + 500 + 50 = 5,650. A cold run writes the prompt to the cache,
+		so it counts above its raw tokens: 31,687 + 7,920 + 777 = 40,384, not 32,464."""
+		for budget, spent in (
+			(5650, {"tokens_in": 32100, "tokens_out": 50, "read": 30000, "written": 2000}),
+			(40384, {"tokens_in": 31687, "tokens_out": 777, "written": 31680}),
+		):
+			with self.subTest(budget=budget):
+				name = self.spend(budget, **spent)
+
+				self.assert_refused(name, budget)
+				self.assert_starts_with_budget(name, budget + 1)
+
+	def test_a_run_with_no_cache_counts_as_before(self):
+		"""A provider with no cache reports 0 in both columns: in + out, as before."""
+		name = self.spend(32150, tokens_in=32100, tokens_out=50)
+
+		self.assert_refused(name, 32150)
+		self.assert_starts_with_budget(name, 32151)

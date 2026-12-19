@@ -50,7 +50,7 @@
    "non_negative": 1
   },
   {
-   "description": "Fallback token budget per agent per day when the agent sets none.",
+   "description": "Fallback token budget per agent per day when the agent sets none. Counted as on the Agent.",
    "fieldname": "default_daily_token_budget",
    "fieldtype": "Int",
    "label": "Default Daily Token Budget"
@@ -109,7 +109,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-21 12:00:00.000000",
+ "modified": "2026-12-19 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Frappe Agents",
  "name": "Agent Settings",

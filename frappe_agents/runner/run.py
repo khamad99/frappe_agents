@@ -228,6 +228,11 @@ USER_LINE = (
 	"Any other name in a tool result is another person."
 )
 
+# The user's roles that the agent's Allowed Roles name, so the model says "you" for a
+# step of one of them. Only these: a site's other roles are many, say little, and may
+# name people.
+ROLES_LINE = "Of this agent's roles, this person holds: {roles}."
+
 # Read by an agent that holds the Draft capability. It is the one place the model
 # is told where its authority stops: it writes drafts, and it asks about the rest.
 DRAFT_DISCIPLINE = (
@@ -791,7 +796,7 @@ def build_system_prompt(agent: Any, run: Any) -> str:
 	"""The agent's instructions, the user, its approved skills, the focal document, the files, the rules."""
 	parts = (
 		(agent.instructions or "").strip(),
-		_user_line(run),
+		_user_line(agent, run),
 		_skills_section(agent, run),
 		_focal_document(run),
 		_attached_files(run),
@@ -801,9 +806,14 @@ def build_system_prompt(agent: Any, run: Any) -> str:
 	return "\n\n".join(part for part in parts if part)
 
 
-def _user_line(run: Any) -> str:
+def _user_line(agent: Any, run: Any) -> str:
 	user = run.get("effective_user")
-	return USER_LINE.format(full_name=get_fullname(user)) if user else ""
+	if not user:
+		return ""
+	line = USER_LINE.format(full_name=get_fullname(user))
+	held = set(frappe.get_roles(user))
+	roles = [row.role for row in agent.get("allowed_roles") or [] if row.role in held]
+	return f"{line} {ROLES_LINE.format(roles=', '.join(roles))}" if roles else line
 
 
 def _draft_section(agent: Any) -> str:

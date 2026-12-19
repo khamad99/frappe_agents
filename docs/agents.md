@@ -83,6 +83,9 @@ roles both change. Every run records the profile it actually ran with.
 **Allowed Roles** limits which people may pick this agent. Empty means anyone
 with the Agent User role.
 
+The system prompt also names the roles of this list that the person holds, so
+the agent can say "you" for a step of one of them. It names no other role.
+
 This narrows *which agents a person sees*. It does not widen what the agent can
 do. The ceiling is still the running user's own permissions.
 
@@ -125,7 +128,8 @@ The **Notes** field is for reviewers. It is never sent to a model.
 here.
 
 **Daily Token Budget** limits the agent across a day, over all its runs. Leave it
-empty to use the default in Agent Settings.
+empty to use the default in Agent Settings. A cached token counts at its cache
+weight ([Prompt caching](models.md#prompt-caching)).
 
 Set both before the first real conversation. They are the only two things
 standing between a misconfigured agent and a large bill.

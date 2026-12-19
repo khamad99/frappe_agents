@@ -30,7 +30,7 @@ Publishing on save is what crosses that gap. See
 | **Max Depth** | 3 | How deep runs may nest when one run starts another |
 | **Run Queue** | agents | The background queue for chat turns and extractions. See [Background jobs](#background-jobs) |
 | **Run Timeout (seconds)** | 600 | How long a chat turn may run before it is stopped and marked failed |
-| **Default Daily Token Budget** | empty | Fallback budget for an agent that sets none |
+| **Default Daily Token Budget** | empty | Fallback budget for an agent that sets none. Counted as on the Agent |
 | **Action Expiry Days** | 7 | How long a proposal waits for a decision |
 | **Suppress On Import** | on | Skip agent triggers during data import and migration |
 | **Sensitive Fields** | empty | Fields extraction may never write on its own, and that search, totals, reports, document reads and the timeline hold back for every user |

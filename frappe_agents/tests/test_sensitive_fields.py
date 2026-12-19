@@ -52,6 +52,7 @@ from frappe_agents.tests.fixtures import (
 from frappe_agents.tools.aggregate_tools import TOOLS as AGGREGATE_TOOLS
 from frappe_agents.tools.context_tools import TOOLS as CONTEXT_TOOLS
 from frappe_agents.tools.read_tools import TOOLS as READ_TOOLS
+from frappe_agents.tools.registry import sync_tools
 
 PAYEE_DT = "FA Test Payee"
 ACCOUNT_DT = "FA Test Payee Account"
@@ -591,6 +592,34 @@ class TestToolDescriptions(AgentTestCase):
 		for tool, sentence in expected.items():
 			with self.subTest(tool=tool):
 				self.assertIn(sentence, descriptions[tool])
+
+	def test_a_stored_tool_description_keeps_restricted_and_untrusted(self):
+		"""Frappe's sanitizer drops a tag it does not know, so the stored description lost
+		'<restricted>' and '<untrusted>', and the next migrate saved the row again."""
+		marks = {
+			"search_documents": ("<restricted>",),
+			"run_report": ("<restricted>",),
+			"read_document": ("<untrusted>",),
+			"get_document_slice": ("<restricted>", "<untrusted>"),
+		}
+		sync_tools()
+		for tool, words in marks.items():
+			with self.subTest(tool=tool):
+				description = frappe.db.get_value("Agent Tool", tool, "description")
+				for word in words:
+					self.assertIn(word, description)
+
+		modified = {tool: frappe.db.get_value("Agent Tool", tool, "modified") for tool in marks}
+		sync_tools()
+		self.assertEqual(
+			{tool: frappe.db.get_value("Agent Tool", tool, "modified") for tool in marks}, modified
+		)
+
+		with open(
+			frappe.get_app_path("frappe_agents", "frappe_agents", "doctype", "agent_tool", "agent_tool.json")
+		) as f:
+			fields = {field["fieldname"]: field for field in json.load(f)["fields"]}
+		self.assertEqual(fields["description"].get("ignore_xss_filter"), 1)
 
 
 def _settings_refusal(fieldname: str, use: str) -> str:

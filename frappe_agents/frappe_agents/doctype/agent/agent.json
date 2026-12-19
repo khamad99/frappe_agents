@@ -91,7 +91,7 @@
    "label": "Instructions"
   },
   {
-   "description": "Roles allowed to use this agent. Empty means any user with the Agent User role.",
+   "description": "Roles allowed to use this agent. Empty means any user with the Agent User role. The prompt also names the roles of this list that the user holds.",
    "fieldname": "allowed_roles",
    "fieldtype": "Table MultiSelect",
    "label": "Allowed Roles",
@@ -165,7 +165,7 @@
    "label": "Max Steps"
   },
   {
-   "description": "Tokens per day across all runs of this agent. Empty falls back to Agent Settings.",
+   "description": "Tokens per day across all runs of this agent. A token read from the prompt cache counts 0.1, one written to it 1.25. Empty falls back to Agent Settings.",
    "fieldname": "daily_token_budget",
    "fieldtype": "Int",
    "label": "Daily Token Budget"
@@ -173,7 +173,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-08-13 20:00:00.000000",
+ "modified": "2026-12-19 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Frappe Agents",
  "name": "Agent",
