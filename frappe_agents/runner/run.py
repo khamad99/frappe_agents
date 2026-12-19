@@ -812,7 +812,7 @@ def _user_line(agent: Any, run: Any) -> str:
 		return ""
 	line = USER_LINE.format(full_name=get_fullname(user))
 	held = set(frappe.get_roles(user))
-	roles = list(dict.fromkeys(row.role for row in agent.get("allowed_roles") or [] if row.role in held))
+	roles = [row.role for row in agent.get("allowed_roles") or [] if row.role in held]
 	return f"{line} {ROLES_LINE.format(roles=', '.join(roles))}" if roles else line
 
 
