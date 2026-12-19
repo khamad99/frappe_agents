@@ -41,6 +41,11 @@ MAX_MESSAGE_CHARS = 20_000
 TITLE_CHARS = 140
 DESCRIPTION_CHARS = 200
 
+# A token read from the prompt cache costs a tenth of an input token, and one written to it
+# 1.25 times. The daily budget counts them so, and every other token in full.
+CACHE_READ_WEIGHT = 0.1
+CACHE_WRITE_WEIGHT = 1.25
+
 DEFAULT_PENDING_LIMIT = 50
 MAX_PENDING_LIMIT = 200
 
@@ -770,11 +775,17 @@ def _check_budget(agent: Any, settings: Any) -> None:
 	run = frappe.qb.DocType("Agent Run")
 	rows = (
 		frappe.qb.from_(run)
-		.select(Sum(run.tokens_in), Sum(run.tokens_out))
+		.select(
+			Sum(run.tokens_in), Sum(run.tokens_out), Sum(run.cache_read_tokens), Sum(run.cache_write_tokens)
+		)
 		.where((run.agent == agent.name) & (run.creation >= today()))
 	).run()
-	tokens_in, tokens_out = rows[0] if rows else (0, 0)
-	used = cint(tokens_in) + cint(tokens_out)
+	tokens_in, tokens_out, cache_read, cache_write = (
+		(cint(total) for total in rows[0]) if rows else (0, 0, 0, 0)
+	)
+	used = round(
+		tokens_in - (1 - CACHE_READ_WEIGHT) * cache_read + (CACHE_WRITE_WEIGHT - 1) * cache_write + tokens_out
+	)
 	if used >= budget:
 		frappe.throw(
 			_("Agent {0} has used its daily token budget ({1} of {2}). Try again tomorrow.").format(

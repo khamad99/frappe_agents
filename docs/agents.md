@@ -128,7 +128,8 @@ The **Notes** field is for reviewers. It is never sent to a model.
 here.
 
 **Daily Token Budget** limits the agent across a day, over all its runs. Leave it
-empty to use the default in Agent Settings.
+empty to use the default in Agent Settings. A cached token counts at its cache
+weight ([Prompt caching](models.md#prompt-caching)).
 
 Set both before the first real conversation. They are the only two things
 standing between a misconfigured agent and a large bill.

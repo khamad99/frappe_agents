@@ -89,8 +89,9 @@ of it from the cache. The other provider types send the prompt as before.
 
 **Tokens In** on an Agent Run is still the whole input. Two more fields show
 parts of it: **Cache Read Tokens** came from the cache, and **Cache Write Tokens**
-went into it. The daily token budget counts Tokens In, so a token read from the
-cache counts in full, as before.
+went into it. The daily token budget counts a token read from the cache as 0.1 of a
+token and a token written to it as 1.25, as their prices do. Every other input
+token and every output token counts 1.
 
 A cache write costs 1.25 times the input price, and a cache read 0.1 times. The
 prices are per million tokens, so the cost of a run is this sum divided by
