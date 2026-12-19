@@ -83,8 +83,8 @@ roles both change. Every run records the profile it actually ran with.
 **Allowed Roles** limits which people may pick this agent. Empty means anyone
 with the Agent User role.
 
-The chat also names, to the model, the roles of this list that the person holds,
-so the agent can say "you" for a step of one of them. It names no other role.
+The system prompt also names the roles of this list that the person holds, so
+the agent can say "you" for a step of one of them. It names no other role.
 
 This narrows *which agents a person sees*. It does not widen what the agent can
 do. The ceiling is still the running user's own permissions.
